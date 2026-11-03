@@ -62,3 +62,20 @@ OMP_NUM_THREADS=2 python -B av_rig_design/env.py av_rig_design/configs/vehicle_b
 The configuration is in [vehicle_baseline_224x400.yaml](av_rig_design/configs/vehicle_baseline_224x400.yaml). PPO starts fresh, while perception fitting starts from the public CVT weights using AdamW and OneCycleLR.
 
 Logs and checkpoints use the YAML's `log_dir`, currently `outputs/vehicle_baseline_224x400`. Choose a new directory for each run; the final policy is saved as `<log_dir>.zip`.
+
+---
+## V. Capture multi-task labels
+
+Use an otherwise unused Town01 server to capture one fixed rig in red/yellow/green, plus an out-of-view check. This pilot collects labels without training PM or PPO.
+
+```bash
+python -B av_rig_design/collect_labels.py \
+  av_rig_design/configs/multitask_labels.yaml --validate-config
+python -B av_rig_design/collect_labels.py \
+  av_rig_design/configs/multitask_labels.yaml \
+  --output=outputs/multitask_labels/pilot
+```
+
+The first command checks the local configuration without CARLA. The second saves separate RGB/calibration inputs, targets, metadata, and annotation images in a fresh output directory.
+
+Verified one Town01 pilot with matched R/Y/G labels; lane review covers the known 38.25% of its grid.

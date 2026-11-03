@@ -1,0 +1,78 @@
+# Three train-designated signal states at one approach; this pilot is not a dataset.
+# These values recreate the reviewed pilot. New captures still need label review.
+schema_version: 1
+scope: bounded_training_label_pilot
+
+# Pin the map so junction IDs cannot silently refer to a different road layout.
+map:
+  name: Town01
+  server_version: '0.9.15'
+  opendrive_path: assets/carla/0.9.15/CarlaUE4/Content/Carla/Maps/OpenDrive/Town01.xodr
+  fingerprint_algorithm: xml-c14n-strip-text-v1
+  canonical_opendrive_sha256: 091039fe1f43d93bc9d2679fe47362b5bd8dc07667326a0595c51b574a474405
+
+# These numbers are junction IDs, not numbers of samples.
+partitions:
+  train: [143]
+  design_validation: [26]
+  test: [87]
+
+# Keep the ego approach and both vehicles fixed while the signal changes.
+scene:
+  junction_id: 143
+  split: train
+  approach:
+    road_id: 19
+    section_id: 0
+    lane_id: -1
+    s_m: 90.0
+    max_signal_distance_m: 40.0
+  ego:
+    blueprint: vehicle.tesla.model3
+    spawn_clearance_m: 0.3
+  target_vehicle:
+    blueprint: vehicle.tesla.model3
+    forward_m: 10.0
+    right_m: 0.0
+
+# Camera position is in metres relative to the ego; angles and FoV are in degrees.
+camera:
+  x: 1.72200568478
+  y: -0.00475453292289
+  z: 1.49491291905
+  pitch: 0.0
+  yaw: 0.0
+  roll: 0.0
+  fov: 64.5614792846793
+  width: 400
+  height: 224
+signal_states: [Red, Yellow, Green]
+
+# Both masks use the same 100 m by 100 m area, with 0.5 m per cell.
+bev:
+  height: 200
+  width: 200
+  h_meters: 100.0
+  w_meters: 100.0
+  offset: 0.0
+
+# Overhead annotation cameras create labels only; their images are not PM inputs.
+# optical_z means depth along the camera's forward axis, as checked in this pilot.
+paint_teacher:
+  height_m: 60.0
+  width: 2048
+  height: 2048
+  fov: 90.0
+  ground_z: 0.0
+  depth_convention: optical_z
+  max_ground_error_m: 0.15
+
+# Check that turning the camera away does not change the governing-signal label.
+out_of_view:
+  enabled: true
+  signal_state: Red
+  camera_yaw: 180.0
+  train_eligible: false
+
+# RPC/frame wait limit in seconds.
+timeout: 30.0
