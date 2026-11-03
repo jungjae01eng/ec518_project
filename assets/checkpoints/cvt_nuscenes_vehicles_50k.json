@@ -1,0 +1,6 @@
+{
+  "url": "https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt",
+  "sha256": "0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16",
+  "bytes": 13407137,
+  "provenance": "Official CVT notebook; nuScenes diagnostic, no EC518 training-intersection claim"
+}

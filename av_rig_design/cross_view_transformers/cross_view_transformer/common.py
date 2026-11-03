@@ -1,16 +1,20 @@
+from __future__ import annotations
+
 import torch
 
 from hydra.utils import instantiate
 from omegaconf import OmegaConf, DictConfig
-from torchmetrics import MetricCollection
 from pathlib import Path
 
-from .model.model_module import ModelModule
-from .data.data_module import DataModule
-from .losses import MultipleLoss
+from numbers import Integral
 
 from collections.abc import Callable
-from typing import Tuple, Dict, Optional
+from typing import TYPE_CHECKING, Tuple, Dict, Optional
+
+# Inference should not require the training datasets or metric dependencies.
+if TYPE_CHECKING:
+    from .model.model_module import ModelModule
+    from .data.data_module import DataModule
 
 
 def setup_config(cfg: DictConfig, override: Optional[Callable] = None):
@@ -31,6 +35,10 @@ def setup_network(cfg: DictConfig):
 
 
 def setup_model_module(cfg: DictConfig) -> ModelModule:
+    from torchmetrics import MetricCollection
+    from .model.model_module import ModelModule
+    from .losses import MultipleLoss
+
     backbone = setup_network(cfg)
     loss_func = MultipleLoss(instantiate(cfg.loss))
     metrics = MetricCollection({k: v for k, v in instantiate(cfg.metrics).items()})
@@ -43,6 +51,8 @@ def setup_model_module(cfg: DictConfig) -> ModelModule:
 
 
 def setup_data_module(cfg: DictConfig) -> DataModule:
+    from .data.data_module import DataModule
+
     return DataModule(cfg.data.dataset, cfg.data, cfg.loader)
 
 
@@ -58,8 +68,19 @@ def setup_experiment(cfg: DictConfig) -> Tuple[ModelModule, DataModule, Callable
     return model_module, data_module, viz_fn
 
 
-def load_backbone(checkpoint_path: str, prefix: str = 'backbone'):
-    checkpoint = torch.load(checkpoint_path)
+def load_backbone(checkpoint_path: str, prefix: str = 'backbone', map_location='cpu', image_size=None):
+    if image_size is not None:
+        try:
+            width, height = image_size
+        except (TypeError, ValueError) as error:
+            raise ValueError('image_size must contain positive integer width and height') from error
+        if any(isinstance(value, bool) or not isinstance(value, Integral) or value <= 0
+               for value in (width, height)):
+            raise ValueError('image_size must contain positive integer width and height')
+        image_size = (int(width), int(height))
+
+    # Restore the saved configuration without depending on training utilities.
+    checkpoint = torch.load(checkpoint_path, map_location=map_location)
 
     cfg = DictConfig(checkpoint['hyper_parameters'])
 
@@ -70,6 +91,14 @@ def load_backbone(checkpoint_path: str, prefix: str = 'backbone'):
     # cfg['model']['encoder']['bev_embedding']['sigma'] = 1.0
     # cfg['model']['encoder']['bev_embedding']['offset'] = 0.0
     cfg = DictConfig(cfg)
+
+    # Rebuild image planes for the requested capture size, retaining all saved
+    # weights and the BEV configuration.
+    if image_size is not None:
+        width, height = image_size
+        for name in ('backbone', 'cross_view'):
+            cfg.model.encoder[name].image_width = width
+            cfg.model.encoder[name].image_height = height
 
     state_dict = remove_prefix(checkpoint['state_dict'], prefix)
 

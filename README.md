@@ -1,0 +1,64 @@
+# Multi-Task Camera Configuration Design for Autonomous Driving
+
+This project explores how camera placement, orientation, and field of view affect perception for autonomous driving.
+We build on [DISeR](https://github.com/tzofi/diser), which uses PPO to optimize camera configurations in CARLA.
+Its Cross-View Transformer (CVT) predicts vehicle bird’s-eye-view (BEV) masks, and vehicle IoU provides the camera-design reward.
+
+Our planned extension will study camera configurations for vehicle, traffic-signal, and lane-marking perception,
+including their combined objectives.
+
+---
+## I. Setup
+
+Use Linux x86_64 and [Conda](https://github.com/conda-forge/miniforge#install). Local CARLA rendering also needs GPU/Vulkan drivers and enough free RAM for the simulator and Python client.
+
+Run these commands from the repository root to create the Python 3.10.22 environment and install the pinned packages:
+```bash
+conda env create -f environment.yaml
+conda activate ec518
+python -m pip install --no-deps -r av_rig_design/requirements-baseline.lock.txt
+```
+
+Check that the required packages import:
+```bash
+python -c "import carla, cv2, gym, torch, torchvision; print('Imports OK')"
+```
+
+---
+## II. Required assets
+
+- **CARLA 0.9.15 server:** [install or reuse CARLA](https://carla.readthedocs.io/en/0.9.15/start_quickstart/). The commands below expect it at `assets/carla/0.9.15/`.
+- **CVT vehicle checkpoint:** [download the weights](https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt) to `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt`.
+
+EfficientNet weights download automatically on first use and are cached in `.cache/torch`. The nuScenes dataset is not required.
+
+---
+## III. Start CARLA
+
+Reuse an existing server when available. Otherwise, start one server in terminal 1 and leave that terminal open; offscreen mode renders camera images without opening a simulator window.
+
+For NVIDIA GPUs:
+```bash
+cd assets/carla/0.9.15
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json \
+  ./CarlaUE4.sh -RenderOffScreen -quality-level=Low \
+  -ResX=320 -ResY=180 -nosound -unattended -carla-rpc-port=2000
+```
+
+In terminal 2, return to the repository root and activate the environment. For a server you started, load Town01; skip the map command when reusing an existing Town01 world.
+```bash
+conda activate ec518
+python assets/carla/0.9.15/PythonAPI/util/config.py --map Town01
+```
+
+---
+## IV. Run the baseline
+
+From the repository root, run the four-decision CPU check with at most one camera and 224 × 400 images:
+```bash
+OMP_NUM_THREADS=2 python -B av_rig_design/env.py av_rig_design/configs/vehicle_baseline_224x400.yaml
+```
+
+The configuration is in [vehicle_baseline_224x400.yaml](av_rig_design/configs/vehicle_baseline_224x400.yaml). PPO starts fresh, while perception fitting starts from the public CVT weights using AdamW and OneCycleLR.
+
+Logs and checkpoints use the YAML's `log_dir`, currently `outputs/vehicle_baseline_224x400`. Choose a new directory for each run; the final policy is saved as `<log_dir>.zip`.

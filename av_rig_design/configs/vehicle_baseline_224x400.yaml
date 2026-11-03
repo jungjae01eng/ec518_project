@@ -1,0 +1,32 @@
+TEST_MODE: 3
+log_dir: outputs/vehicle_baseline_224x400
+ckpt_path: assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt
+UPDATE: true
+SCALE: 1
+PENALTY: 0
+VIZ: false
+NUM_CPU: 1
+BATCH_SIZE: 1
+NPCS: 2
+CKPT_FREQ: 2
+LOAD_CKPT: null
+NUM_STEPS: 4
+EPISODE_LEN: 2
+SINGLE_CAM: true
+MESH: false
+PORT: 2000
+TM_PORT: 8000
+RESCALE_REWARD: false
+REWARD_MAX: 1.0
+LR: 4.0e-4
+DEVICE: cpu
+FRESH_PM_OPTIMIZER: true
+HOST: 127.0.0.1
+CARLA:
+  reuse_world: true
+  map_name: Town01
+  warmup_frames: 5
+  max_spawn_attempts: 20
+  max_rollout_attempts: 1
+  timeout: 30
+  spawn_clearance: 0.3

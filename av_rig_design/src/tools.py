@@ -9,11 +9,19 @@ mpl.use('Agg')
 import matplotlib.pyplot as plt
 from math import sin, cos
 import random
+import socket
 
-sys.path.append(os.path.join(os.environ['CARLAPATH'], 'dist/carla-0.9.5-py3.5-linux-x86_64.egg'))
-sys.path.append(os.path.join(os.environ['CARLAPATH'], 'dist/carla-0.9.8-py3.5-linux-x86_64.egg'))
-sys.path.append(os.environ['CARLAPATH'])
-import carla
+# Prefer the verified installed client; retain historical lookup as a fallback.
+try:
+    import carla
+except ImportError:
+    carla_path = os.environ.get('CARLAPATH')
+    if not carla_path:
+        raise
+    sys.path.append(os.path.join(carla_path, 'dist/carla-0.9.5-py3.5-linux-x86_64.egg'))
+    sys.path.append(os.path.join(carla_path, 'dist/carla-0.9.8-py3.5-linux-x86_64.egg'))
+    sys.path.append(carla_path)
+    import carla
 
 
 name2weather = {
@@ -82,7 +90,7 @@ def circle_points(r, n):
 
 
 def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og_color,
-             nnpc_position_std, nnpc_yaw_std, tm_port):
+             nnpc_position_std, nnpc_yaw_std, tm_port, on_spawn=None, spawn_clearance=0.05):
     
     # ego_x, ego_y, ego_z = ego_start.location.x, ego_start.location.y, ego_start.location.z
     # colorrange = (0.5 - car_color_range, 0.5 + car_color_range)
@@ -148,6 +156,9 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
     #print('loc std:', nnpc_position_std)
     #print('yaw std:', nnpc_yaw_std)
 
+    # Register successful spawns before later RPCs so setup failures can clean up.
+    if not np.isfinite(spawn_clearance) or spawn_clearance < 0:
+        raise ValueError('spawn_clearance must be finite nonnegative meters')
     agents = []
     #print('adding agents')
     for ix in ixes:
@@ -157,6 +168,8 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
             continue
         try:
             agentbp = np.random.choice(pos_agents)
+            if agentbp.has_attribute('role_name'):
+                agentbp.set_attribute('role_name', 'ec518_normal_npc')
             if agentbp.has_attribute('color') and not og_color:
                 rgb = np.random.uniform(colorrange[0], colorrange[1], (3,)) * 255.0
                 rgb = [int(c) for c in rgb]
@@ -170,13 +183,15 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
             location1 = location1.transform
             newlocation = carla.Transform(carla.Location(location1.location.x + np.random.uniform(-nnpc_position_std, nnpc_position_std),
                                                          location1.location.y + np.random.uniform(-nnpc_position_std, nnpc_position_std),
-                                                         location1.location.z + 0.05),
+                                                         location1.location.z + spawn_clearance),
                                           carla.Rotation(pitch=location.rotation.pitch,
                                                          yaw=location.rotation.yaw+np.random.uniform(-nnpc_yaw_std, nnpc_yaw_std),
                                                          roll=location.rotation.roll))
             agent = world.spawn_actor(agentbp, newlocation)
-            agent.set_autopilot(True, tm_port=tm_port)
+            if on_spawn is not None:
+                on_spawn(agent, 'npc')
             agents.append(agent)
+            agent.set_autopilot(True, tm_port=tm_port)
         except Exception as e:
             print(e)
             pass
@@ -186,21 +201,47 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
 
 
 def init_env(host, port, tm_port, width, height, timeout, calibf, ncarcalib, rnd_seed,
-             map_name, p_assets):
+             map_name, p_assets, reuse_world=False, lifecycle=None):
     client = carla.Client(host, port)
     client.set_timeout(timeout)
-    print('loading map', map_name)
-    client.load_world(map_name)
+    if not reuse_world:
+        print('loading map', map_name)
+        client.load_world(map_name)
     world = client.get_world()
+    expected_map = str(map_name).rstrip('/').split('/')[-1]
+    if world.get_map().name.rstrip('/').split('/')[-1] != expected_map:
+        raise RuntimeError(f'Expected {expected_map}; reuse_world never loads another map')
+    if reuse_world:
+        unexpected = [actor.id for actor in world.get_actors()
+                      if actor.type_id.startswith(('vehicle.', 'walker.', 'sensor.'))]
+        if unexpected:
+            raise RuntimeError(f'Cannot borrow a world with pre-existing dynamic actors: {unexpected}')
+
+    # Save borrowed state before any world/TM changes. Do not claim an existing TM.
+    original_settings = world.get_settings()
+    original_weather = world.get_weather()
+    if lifecycle is not None:
+        lifecycle.update(client=client, world=world, settings=original_settings, weather=original_weather, tm_owned=False)
+    try:
+        with socket.create_connection((host, tm_port), timeout=0.2):
+            tm_exists = True
+    except OSError:
+        tm_exists = False
+    if tm_exists:
+        raise RuntimeError(f'Traffic Manager port {tm_port} is already occupied; choose a free port')
 
     settings = world.get_settings()
     tm = client.get_trafficmanager(tm_port)
+    if lifecycle is not None:
+        lifecycle.update(traffic_manager=tm, tm_owned=True, tm_port=tm_port)
     tm.global_percentage_speed_difference(0.0)
     settings.synchronous_mode = True
     settings.fixed_delta_seconds = 0.05
+    settings.no_rendering_mode = False
     tm.set_synchronous_mode(True)
     world.apply_settings(settings)
-    world.tick()
+    if not reuse_world:
+        world.tick()
 
     ma = world.get_map()
     bprint_library = world.get_blueprint_library()

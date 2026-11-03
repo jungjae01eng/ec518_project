@@ -1,4 +1,4 @@
-from copy import copy
+from copy import copy, deepcopy
 import cv2
 import gym
 from gym import spaces
@@ -15,15 +15,23 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 from torch.distributions import Normal
+import torch.utils.checkpoint
 import traceback
 import yaml
+from pathlib import Path
 
+# Resolve the vendored CVT and assets when launched from the repository root.
+SOURCE_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(SOURCE_ROOT / 'cross_view_transformers'))
+os.environ.setdefault('TORCH_HOME', str(SOURCE_ROOT.parent / '.cache/torch'))
+os.environ.setdefault('MPLCONFIGDIR', str(SOURCE_ROOT.parent / '.cache/matplotlib'))
+
+import carla
 from cross_view_transformers import cross_view_transformer
 from cross_view_transformers.cross_view_transformer.losses import BinarySegmentationLoss
 from models import BEVFeatureExtractor, BEVModel, dx, bx, nx
 from rl_utils import SaveOnBestTrainingRewardCallback
 from src.sim_nuscenes import CarlaClient
-from src.utils import xz_to_xyz
 from stablebaselines3.common.policies import ActorCriticPolicy 
 from stablebaselines3 import PPO
 from stablebaselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecMonitor
@@ -31,8 +39,9 @@ from stablebaselines3.common.monitor import Monitor
 
 """
 Documentation:
-    gt_1/gt_2 and bboxes_1/bboxes_2 refer to (1) gt for computing reward, and (2) gt for computing loss to update perception net
-    the reason it's different is reward should take into account all vehicles, but loss should only be on vehicles in FoV of cameras
+    gt_1/bboxes_1 describe all vehicles on the fixed BEV grid. The original
+    step path uses gt_1 for both reward and perception fitting. gt_2/bboxes_2
+    retain the upstream visible-vehicle interface.
 
 """
 
@@ -58,7 +67,9 @@ def make_env(rank,
              tm_port=8000,
              mesh=False,
              rescale_reward=False,
-             reward_max=0.5):
+             reward_max=0.5,
+             host='127.0.0.1',
+             carla_options=None):
     """
     Utility function for multiprocessed env.
     
@@ -82,7 +93,9 @@ def make_env(rank,
                        single_cam=single_cam,
                        mesh=mesh,
                        rescale_reward=rescale_reward,
-                       reward_max=reward_max)
+                       reward_max=reward_max,
+                       host=host,
+                       carla_options=carla_options)
         env.seed(seed + rank)
         return env
     set_global_seeds(seed)
@@ -119,7 +132,9 @@ class CARLAEnv(gym.Env):
                  mesh=False,
                  rescale_reward=False,
                  reward_max=0.5,
-                 direct_cameras=False):
+                 direct_cameras=False,
+                 host='127.0.0.1',
+                 carla_options=None):
         """
         :rank: the index of the env if running with multiple cpus, otherwise set to 0
         :perception: perception network
@@ -138,6 +153,8 @@ class CARLAEnv(gym.Env):
         # Initialization
         self.cameras = []
         self.steps = 0
+        self._closed = False
+        self.last_cleanup = None
         self.obs_fxn = self._get_obs
         self.perception = None
         self.device = torch.device("cuda:0")
@@ -231,19 +248,20 @@ class CARLAEnv(gym.Env):
         self.extrin_shape = (self.bs,self.max_images,4,4)
         self.observation_space = spaces.Dict(
             spaces={
-                "image": spaces.Box(0, 255, self.image_shape, dtype=np.uint8),
-                "intrinsics": spaces.Box(-np.inf, np.inf, self.intrin_shape, dtype=np.float64),
-                "extrinsics": spaces.Box(-np.inf, np.inf, self.extrin_shape, dtype=np.float64),
+                # Capture already supplies RGB fractions; preserve them in vector buffers.
+                "image": spaces.Box(0.0, 1.0, self.image_shape, dtype=np.float32),
+                "intrinsics": spaces.Box(-np.inf, np.inf, self.intrin_shape, dtype=np.float32),
+                "extrinsics": spaces.Box(-np.inf, np.inf, self.extrin_shape, dtype=np.float32),
                 "cameras": spaces.Box(0,self.max_images, (1,), dtype=np.uint8),
             }
         )
 
-        self.device = torch.device('cuda:0' if torch.cuda.is_available() else "cpu")
+        self.device = next(self.perception.parameters()).device if self.perception is not None else torch.device('cpu')
 
         # Create CARLA client w/ server connection
         port = port + rank * 2
         tm_port = tm_port + 100 * rank
-        self.carla = CarlaClient(port=port, tm_port=tm_port, bs=bs, num_npcs=num_npcs)
+        self.carla = CarlaClient(host=host, port=port, tm_port=tm_port, bs=bs, num_npcs=num_npcs, **(carla_options or {}))
 
     def step(self, u):
         # this first part is just for our evaluation
@@ -259,6 +277,7 @@ class CARLAEnv(gym.Env):
         if self.single_cam:
             u = [cam_conf, self.def_x, self.def_y, u[1], u[2], self.def_yaw, u[3]]
         elif self.mesh:
+            from src.utils import xz_to_xyz
             _, z, _ = xz_to_xyz(u[1], u[2], 1.48832, False)
             u = [u[0], u[1], u[2], float(z), u[3], u[4], u[5]]
 
@@ -270,7 +289,7 @@ class CARLAEnv(gym.Env):
         self.steps += 1
         obs, gt_1, gt_2 = self.obs_fxn()
         pred_bev, reward, loss, processed_obs = self._run_perception(copy(obs), gt_1, gt_2)
-        if self.update:
+        if self.update and self.cameras:
             loss = self._train(copy(obs), gt_1)
         
         if self.rescale_reward:
@@ -303,6 +322,21 @@ class CARLAEnv(gym.Env):
         obs, _, _ = self._get_obs()
         return obs
         
+    def close(self):
+        """Release owned resources; an incomplete close remains retryable."""
+        if self._closed:
+            return self.last_cleanup
+        try:
+            self.last_cleanup = self.carla.close()
+        except BaseException:
+            self.last_cleanup = self.carla.last_cleanup
+            raise
+        report = self.last_cleanup or {}
+        self._closed = not (report.get('pending') or report.get('cleanup_errors') or report.get('remaining_actor_ids'))
+        if self._closed:
+            self.cameras = []
+        return self.last_cleanup
+
     def render(self, mode='human', close=False):
         pass
 
@@ -313,8 +347,8 @@ class CARLAEnv(gym.Env):
 
         if len(self.cameras):
             # Assuming one session (thus only indexing 0)
-            extrins = self._get_poses(self.cameras)
             session = self.carla.rollout(self.cameras)[0]
+            extrins = self.carla.last_capture['extrinsics']
             imgs = session[0]
             intrins = session[1]
             
@@ -367,10 +401,10 @@ class CARLAEnv(gym.Env):
 
         cameras = np.expand_dims(np.array(cameras),0)
         obs = {
-            "image": imgs,
-            "intrinsics": intrins,
-            "extrinsics": extrins,
-            "cameras": cameras,
+            "image": np.asarray(imgs, dtype=np.float32),
+            "intrinsics": np.asarray(intrins, dtype=np.float32),
+            "extrinsics": np.asarray(extrins, dtype=np.float32),
+            "cameras": np.asarray(cameras, dtype=np.uint8),
         }
 
         return obs, np.array(bev_1), np.array(bev_2)
@@ -416,37 +450,16 @@ class CARLAEnv(gym.Env):
         return np.expand_dims(np.stack(imgs),0), np.stack(intrins), np.stack(extrins)
 
     def _get_poses(self, cameras):
-        """
-        cameras: list of x,y,pitch,yaw
-        """
+        """Return optical-from-egoRH for requested CARLA camera mounts."""
+        optical = np.array([[0, 1, 0, 0], [0, 0, -1, 0],
+                            [1, 0, 0, 0], [0, 0, 0, 1]], dtype=np.float64)
+        ego_to_carla = np.diag([1., -1., 1., 1.])
         matrices = []
-        for cam in cameras:
-            x = cam[0]
-            y = cam[1]
-            z = cam[2]
-            pitch = cam[3]
-            yaw = cam[4]
-
-            # From unreal coordinate system to opencv
-            trans = [x,-y,z]
-            coordmat = np.array([[0, -1, 0], [0, 0, -1], [1, 0, 0]])
-            yaw = np.matmul(
-                Quaternion(axis=[0, 0, 1], angle=np.radians(-yaw)).rotation_matrix,
-                np.linalg.inv(coordmat))
-            pitch = np.matmul(
-                Quaternion(axis=[0, 1, 0], angle=np.radians(-pitch)).rotation_matrix,
-                np.linalg.inv(coordmat))
-            
-            rot = yaw @ pitch
-            quat = Quaternion(matrix=rot)
-            rc = quat.rotation_matrix @ np.array(trans)
-            extrins = np.random.rand(4,4)
-            extrins[:3,:3] = quat.rotation_matrix
-            extrins[:3,3] = -1 * rc
-            extrins[3,:] = np.array([0,0,0,1])
-            
-            matrices.append(extrins)
-        return np.stack(matrices,0)
+        for x, y, z, pitch, yaw, fov in cameras:
+            mount = carla.Transform(carla.Location(x=float(x), y=float(y), z=float(z)),
+                                    carla.Rotation(pitch=float(pitch), yaw=float(yaw)))
+            matrices.append(optical @ np.linalg.inv(np.asarray(mount.get_matrix())) @ ego_to_carla)
+        return np.stack(matrices)
 
     def _rescale(self, actions):
         """
@@ -462,40 +475,38 @@ class CARLAEnv(gym.Env):
             rescaled_actions.append(rescaled)
         return np.array(rescaled_actions)
 
-    def _train(self, obs, gt_2):
-        self.perception.train()
-
-        self.buffer["obs"].append(obs)
-        self.buffer["gt"].append(gt_2)
-
-        BUFFER_SIZE = 6
-        if len(self.buffer["obs"]) > BUFFER_SIZE:
+    def _train(self, obs, gt_1):
+        """Fit all replay records using the original two-update, six-record FIFO."""
+        # Preserve RGB/calibration and targets before wrapper preprocessing.
+        self.buffer["obs"].append({name: np.array(value, copy=True) for name, value in obs.items()})
+        self.buffer["gt"].append(np.array(gt_1, copy=True))
+        if len(self.buffer["obs"]) > 6:
             self.buffer["obs"].pop(0)
             self.buffer["gt"].pop(0)
 
+        self.perception.train()
         total_loss = 0.0
-        EPOCHS = 2
-        for i in range(EPOCHS):
-            preds = []
-            gts = []
-            for j in range(len(self.buffer["obs"])):
-                obs = self.buffer["obs"][j]
-                gt = torch.tensor(self.buffer["gt"][j]).to(self.device)
-                pred = self.perception(obs)
-                preds.append(pred["bev"])
-                gts.append(gt)
+        try:
+            for _ in range(2):
+                preds, gts = [], []
+                for replay_obs, replay_gt in zip(self.buffer["obs"], self.buffer["gt"]):
+                    prediction = self.perception(copy(replay_obs))
+                    preds.append(prediction["bev"])
+                    gts.append(torch.as_tensor(replay_gt, dtype=torch.float32, device=self.device))
 
-            gt_batch = torch.cat(gts, 0)
-            pred_batch = torch.cat(preds, 0)
-            self.optimizer.zero_grad()
-            loss = self.loss(pred, {"bev": gt})
-            loss.backward()
-            self.optimizer.step()
-            self.scheduler.step()
-            total_loss += loss.item()
-
-        total_loss = total_loss / EPOCHS
-        return total_loss
+                # The upstream code built this batch but optimized only its last sample.
+                pred_batch = torch.cat(preds, 0)
+                gt_batch = torch.cat(gts, 0)
+                self.optimizer.zero_grad()
+                loss = self.loss({"bev": pred_batch}, {"bev": gt_batch})
+                loss.backward()
+                self.optimizer.step()
+                if self.scheduler is not None:
+                    self.scheduler.step()
+                total_loss += loss.item()
+            return total_loss / 2
+        finally:
+            self.perception.eval()
 
     def _run_perception(self, obs, gt_1, gt_2):
         """
@@ -503,10 +514,14 @@ class CARLAEnv(gym.Env):
 
         :obs: dictionary containing images, extrinsics, intrinsics, and cam indices
         :gt_1: bev map containing ALL vehicles in the scene --> we use this for the reward
-        :gt_2: bev map containing ONLY vehicles in the FoV of the cameras --> we use this to compute the loss
+        :gt_2: inherited visible-only target; the active step fits full-grid gt_1
 
         :return: predicted bev map, reward (self.scale x IoU), loss, and processed obs (i.e. padding removed)
         """
+        # A reset placeholder has no physical camera and supplies no PM training data.
+        if not self.cameras:
+            return torch.zeros_like(torch.as_tensor(gt_1)), 0.0, 0.0, obs
+        self.perception.eval()
         with torch.no_grad():
             pred = self.perception(obs)
 
@@ -597,7 +612,8 @@ class CARLAEnv(gym.Env):
         img = np.zeros((int(nx[0]), int(nx[1])))
         for nbox in boxes:
             if nbox is None: continue
-            pts = nbox.bottom_corners()[:2].T
+            # CVT's image rows/columns run opposite ego-RH forward/left.
+            pts = -nbox.bottom_corners()[:2].T
             pts = np.round(
                 (pts - bx[:2] + dx[:2] / 2.) / dx[:2]
             ).astype(np.int32)
@@ -631,6 +647,10 @@ if __name__ == "__main__":
     RESCALE_REWARD = False
     REWARD_MAX = 0.5
     LR = 4e-5
+    DEVICE = 'cuda:0' if torch.cuda.is_available() else 'cpu'
+    FRESH_PM_OPTIMIZER = False
+    CARLA_OPTIONS = {}
+    HOST = '127.0.0.1'
     if sys.argv[1][-4:] == "yaml":
         with open(sys.argv[1], 'r') as fp:
             args = yaml.safe_load(fp)
@@ -657,107 +677,89 @@ if __name__ == "__main__":
 
         if "LR" in args:
             LR = float(args["LR"])
+        DEVICE = args.get('DEVICE', DEVICE)
+        FRESH_PM_OPTIMIZER = args.get('FRESH_PM_OPTIMIZER', False)
+        CARLA_OPTIONS = dict(args.get('CARLA', {}))
+        HOST = args.get('HOST', HOST)
         print(args)
 
+    if TEST_MODE == 3 and Path(log_dir).exists() and (not Path(log_dir).is_dir() or any(Path(log_dir).iterdir())):
+        raise FileExistsError('Choose a new or empty baseline log directory')
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
 
 
 
     if TEST_MODE == 3:
+        if NUM_CPU != 1:
+            raise ValueError('The supported baseline uses one shared-PM DummyVecEnv')
+        if LOAD_CKPT:
+            raise ValueError('Complete checkpoint continuation is archived; this entry verifies fresh fitting only')
+        if Path(log_dir + '.zip').exists():
+            raise FileExistsError('Choose a fresh log/checkpoint path')
 
-        done = False
-        attempt = 0
-        original_ckpt_path = ckpt_path
-        while not done:
-            try:
-                ckpt = torch.load(ckpt_path)
-                hparams = ckpt['hyper_parameters']
-                perception_net = BEVModel(ckpt_path, torch.device("cuda:0"))
-                callback = None
-                if UPDATE:
-                    for param in perception_net.parameters():
-                        param.requires_grad = True
-                    parameters = [x for x in perception_net.parameters() if x.requires_grad]
-                    optimizer = torch.optim.AdamW(parameters, lr=4e-7, weight_decay=1e-10)
+        # Use checkout-local assets while preserving the original PPO and PM classes.
+        ckpt_path = str((SOURCE_ROOT.parent / ckpt_path).resolve())
+        carla_options = dict(CARLA_OPTIONS)
+        carla_options.update(calibf=str(SOURCE_ROOT / 'nusccalib.json'),
+                             ncarcalib=str(SOURCE_ROOT / 'nuscncars.json'))
+        vector = environment = None
+        try:
+            ckpt = torch.load(ckpt_path, map_location='cpu')
+            hparams = deepcopy(ckpt['hyper_parameters'])
+            for section in ('backbone', 'cross_view'):
+                hparams['model']['encoder'][section]['image_width'] = 400
+                hparams['model']['encoder'][section]['image_height'] = 224
+            perception_net = BEVModel(ckpt_path, torch.device(DEVICE), image_size=(400, 224))
+            perception_net.eval()
+            if UPDATE:
+                parameters = [parameter for parameter in perception_net.parameters() if parameter.requires_grad]
+                optimizer = torch.optim.AdamW(parameters, lr=4e-7, weight_decay=1e-10)
+                if not FRESH_PM_OPTIMIZER:
                     optimizer.load_state_dict(ckpt['optimizer_states'][0])
-                    for g in optimizer.param_groups:
-                        g['lr'] = LR
-
-                    scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer=optimizer, div_factor=10, pct_start=0.3, final_div_factor=10, cycle_momentum=False, max_lr=LR, total_steps=1000000)
+                    for group in optimizer.param_groups:
+                        group['lr'] = LR
+                scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, div_factor=10, pct_start=0.3,
+                    final_div_factor=10, cycle_momentum=False, max_lr=LR, total_steps=1000000)
+                if not FRESH_PM_OPTIMIZER:
                     scheduler.load_state_dict(ckpt['lr_schedulers'][0])
                     scheduler.total_steps = 100000
-                    print("Loaded state dict!")
-                    callback = SaveOnBestTrainingRewardCallback(check_freq=CKPT_FREQ, log_dir=log_dir, update=True, hparams=hparams, verbose=2)
-                else:
-                    callback = SaveOnBestTrainingRewardCallback(check_freq=CKPT_FREQ, log_dir=log_dir, update=False, verbose=2)
+            callback = SaveOnBestTrainingRewardCallback(check_freq=CKPT_FREQ, log_dir=log_dir,
+                update=UPDATE, hparams=hparams if UPDATE else None, verbose=2)
 
-
-                for name, param in perception_net.network.named_parameters():
-                    print("Sanity check - Name: {}, Norm: {}".format(name, torch.norm(param)))
-                    break
-
-                num_cpu = NUM_CPU  # Number of processes to use
-                env = SubprocVecEnv([make_env(i,
-                                              perception_net,
-                                              UPDATE,
-                                              SCALE,
-                                              PENALTY,
-                                              BATCH_SIZE,
-                                              num_npcs,
-                                              viz=VIZ,
-                                              optimizer=optimizer,
-                                              scheduler=scheduler,
-                                              episode_len=EPISODE_LEN,
-                                              single_cam=SINGLE_CAM,
-                                              port=PORT,
-                                              tm_port=TM_PORT,
-                                              mesh=MESH,
-                                              rescale_reward=RESCALE_REWARD,
-                                              reward_max=REWARD_MAX) for i in range(num_cpu)])
-                env = VecMonitor(env, log_dir)
-                policy_kwargs = dict(
-                    features_extractor_class=BEVFeatureExtractor,
-                    features_extractor_kwargs=dict(features_dim=2048,ckpt_path=original_ckpt_path),
-                )
-                model = PPO("MultiInputPolicy",
-                            env,
-                            n_steps=2,
-                            batch_size=2,
-                            #n_steps=18,
-                            #batch_size=6,
-                            policy_kwargs=policy_kwargs,
-                            verbose=2)
-                if LOAD_CKPT:
-                    print("LOADED CKPT FROM {}".format(LOAD_CKPT))
-                    model = model.load("{}/best_model".format(LOAD_CKPT), env=env)
-                start = time()
-
-                attempt = 0 
-                done = False
-                model.learn(total_timesteps=NUM_STEPS, callback=callback)
-                model.save(log_dir)
-                print("Total time: {}".format(time() - start))
-                done = True
-            except Exception as e:
-                print("RESTARTING")
-                print(traceback.format_exc())
-                attempt += 1
-                os.system("mv {}/monitor.csv {}/{}_monitor.csv".format(log_dir, log_dir, attempt))
-                TM_PORT += 11
-                LOAD_CKPT = log_dir
-                if UPDATE:
-                    ckpt_path = "{}/best_perception_model/perception_0.ckpt".format(log_dir)
-                    print("New perception ckpt: {}".format(ckpt_path))
-                try:
-                    del env
-                    del policy_kwargs
-                    del model
-                except:
-                    pass
-                continue
-        print("Done")
-        exit()
+            # One process keeps CARLA ticking and PM optimizer state under one owner.
+            environment = make_env(0, perception_net, UPDATE, SCALE, PENALTY, BATCH_SIZE, num_npcs,
+                viz=VIZ, optimizer=optimizer, scheduler=scheduler, episode_len=EPISODE_LEN,
+                single_cam=SINGLE_CAM, port=PORT, tm_port=TM_PORT, mesh=MESH,
+                rescale_reward=RESCALE_REWARD, reward_max=REWARD_MAX,
+                host=HOST, carla_options=carla_options)()
+            vector = VecMonitor(DummyVecEnv([lambda: environment]), log_dir)
+            policy_kwargs = dict(features_extractor_class=BEVFeatureExtractor,
+                                 features_extractor_kwargs=dict(features_dim=2048, ckpt_path=ckpt_path))
+            model = PPO('MultiInputPolicy', vector, n_steps=2, batch_size=2,
+                        policy_kwargs=policy_kwargs, device=DEVICE, verbose=2)
+            start = time()
+            model.learn(total_timesteps=NUM_STEPS, callback=callback)
+            model.save(log_dir)
+            print('Total time: {}'.format(time() - start))
+        finally:
+            # Fail on the first error, preserving it while retrying owned cleanup.
+            primary_error = sys.exc_info()[1]
+            cleanup_error = None
+            for owner in (vector, environment):
+                if owner is not None:
+                    try:
+                        owner.close()
+                    except BaseException as error:
+                        cleanup_error = cleanup_error or error
+            if environment is not None and not environment._closed and cleanup_error is None:
+                cleanup_error = RuntimeError('CARLA cleanup remains incomplete: {}'.format(environment.last_cleanup))
+            if cleanup_error is not None:
+                if primary_error is None:
+                    raise cleanup_error
+                print('Cleanup also failed: {}'.format(cleanup_error), file=sys.stderr)
+        print('Done')
+        sys.exit(0)
 
     ckpt = torch.load(ckpt_path)
     hparams = ckpt['hyper_parameters']

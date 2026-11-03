@@ -1,0 +1,6 @@
+name: ec518
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10.22
+  - pip

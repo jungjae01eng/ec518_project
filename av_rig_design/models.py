@@ -83,10 +83,10 @@ def add_ego(bx, dx):
     plt.fill(pts[:, 0], pts[:, 1], '#76b900')
 
 class BEVModel(nn.Module):
-    def __init__(self, ckpt_path, device):
+    def __init__(self, ckpt_path, device, image_size=None):
         super().__init__()
         self.device = device
-        self.network = load_backbone(ckpt_path)
+        self.network = load_backbone(ckpt_path, image_size=image_size)
         self.network = self.network.to(device)
 
     def forward(self, batch):
@@ -198,7 +198,7 @@ class BEVFeatureExtractor(BaseFeaturesExtractor):
         )
         if ckpt_path:
             """ load encoder weights only """
-            ckpt = th.load(ckpt_path)["state_dict"]
+            ckpt = th.load(ckpt_path, map_location='cpu')["state_dict"]
             state = dict()
             for name, param in ckpt.items():
                 if "backbone.encoder." in name:
