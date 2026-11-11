@@ -321,7 +321,7 @@ class Encoder(nn.Module):
         self.cross_views = nn.ModuleList(cross_views)
         self.layers = nn.ModuleList(layers)
 
-    def forward(self, batch):
+    def forward(self, batch, return_image_features=False):
         b, n, _, _, _ = batch['image'].shape
 
         image = batch['image'].flatten(0, 1)            # b n c h w
@@ -339,4 +339,7 @@ class Encoder(nn.Module):
             x = cross_view(x, self.bev_embedding, feature, I_inv, E_inv)
             x = layer(x)
 
+        # The research PM reuses these RGB features; legacy callers receive only BEV.
+        if return_image_features:
+            return x, features
         return x

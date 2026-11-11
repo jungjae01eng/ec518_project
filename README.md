@@ -79,3 +79,16 @@ python -B av_rig_design/collect_labels.py \
 The first command checks the local configuration without CARLA. The second saves separate RGB/calibration inputs, targets, metadata, and annotation images in a fresh output directory.
 
 Verified one Town01 pilot with matched R/Y/G labels; lane review covers the known 38.25% of its grid.
+
+---
+## VI. Check the multi-task PM
+
+Use the saved pilot and its matching geometry-review JSON for one CPU update of the shared vehicle/lane/signal model. This offline command needs no CARLA server; choose a new output directory each time.
+
+```bash
+OMP_NUM_THREADS=2 python -B av_rig_design/multitask_perception.py \
+  --review=outputs/review/multitask-labels-2026-11-02/geometry-live-review.json \
+  --output=outputs/multitask_perception/one_update_verified
+```
+
+It fits only the three reviewed training records, ignores unknown lane cells, and saves predictions, `summary.json`, and a disposable checkpoint with AdamW/OneCycleLR state. The pilot/review files are local artifacts; lane/signal accuracy and generalization remain unverified.
