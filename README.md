@@ -54,14 +54,14 @@ python assets/carla/0.9.15/PythonAPI/util/config.py --map Town01
 ---
 ## IV. Run the baseline
 
-From the repository root, run the four-decision CPU check with at most one camera and 224 × 400 images:
+From the repository root, run a bounded six-decision CPU check with DISeR's multi-camera episode setting and 224 × 400 images. The policy may place fewer than six cameras if its placement confidence stays below the threshold.
 ```bash
 OMP_NUM_THREADS=2 python -B av_rig_design/env.py av_rig_design/configs/vehicle_baseline_224x400.yaml
 ```
 
 The configuration is in [vehicle_baseline_224x400.yaml](av_rig_design/configs/vehicle_baseline_224x400.yaml). PPO starts fresh, while perception fitting starts from the public CVT weights using AdamW and OneCycleLR.
 
-Logs and checkpoints use the YAML's `log_dir`, currently `outputs/vehicle_baseline_224x400`. Choose a new directory for each run; the final policy is saved as `<log_dir>.zip`.
+Logs and checkpoints use the YAML's `log_dir`, currently `outputs/vehicle_baseline_multicam_224x400`, to keep this run separate from the earlier single-camera results. The final policy is saved as `<log_dir>.zip`.
 
 ---
 ## V. Capture multi-task labels

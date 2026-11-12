@@ -582,7 +582,7 @@ class CARLAEnv(gym.Env):
         """
         converts 3d cuboids into bev map
         """
-        def get_box(box):
+        def get_box(box, box_index):
             diffw = box[:3, 1] - box[:3, 2]
             diffl = box[:3, 0] - box[:3, 1]
             diffh = box[:3, 4] - box[:3, 0]
@@ -600,14 +600,28 @@ class CARLAEnv(gym.Env):
             rot[:, 0] = diffl / dims[1]
             rot[:, 2] = diffh / dims[2]
 
-            quat = Quaternion(matrix=rot)
+            try:
+                quat = Quaternion(matrix=rot, atol=5e-8)
+            except ValueError as error:
+                # Keep the original geometry failure, but include the box data needed to diagnose it.
+                raw_edges = np.column_stack((diffl, diffw, diffh))
+                edge_dot_products = raw_edges.T @ raw_edges
+                orthogonality_error = float(np.max(np.abs(rot.T @ rot - np.eye(3))))
+                determinant = float(np.linalg.det(rot))
+                corners = np.array2string(box, precision=12, separator=', ', threshold=box.size)
+                raise ValueError(
+                    f'{error}; box_index={box_index}; corners={corners}; '
+                    f'edge_lengths={np.asarray(dims).tolist()}; '
+                    f'edge_dot_products={edge_dot_products.tolist()}; '
+                    f'orthogonality_max_error={orthogonality_error}; determinant={determinant}'
+                ) from error
             # again, carla flips y axis
             newquat = Quaternion(quat.w, -quat.x, quat.y, -quat.z)
 
             nbox = Box(center, dims, newquat)
             return nbox
 
-        boxes = [get_box(box) for box in gt]
+        boxes = [get_box(box, box_index) for box_index, box in enumerate(gt)]
 
         img = np.zeros((int(nx[0]), int(nx[1])))
         for nbox in boxes:
