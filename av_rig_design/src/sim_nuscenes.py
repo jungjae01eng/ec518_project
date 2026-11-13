@@ -429,12 +429,16 @@ def _normal_frame_record(car, npcs, cameras, measurements, snapshot):
                                   [1., 0., 0., 0.], [0., 0., 0., 1.]])
     rh_to_carla = np.diag([1., -1., 1., 1.])
     extrinsics, intrinsics = [], []
+    rgb_frame_ids, camera_to_world_poses, camera_to_ego_poses = [], [], []
     for camera, measured in zip(cameras, measurements):
         image = measured['rgb']
         if image.frame != snapshot.frame or measured.get('depth_frame', snapshot.frame) != snapshot.frame:
             raise RuntimeError('RGB/depth and vehicle snapshot frames differ')
         sensor_to_world = np.asarray(image.transform.get_matrix(), dtype=np.float64)
         sensor_to_ego = world_to_ego @ sensor_to_world
+        rgb_frame_ids.append(int(image.frame))
+        camera_to_world_poses.append(sensor_to_world.tolist())
+        camera_to_ego_poses.append(sensor_to_ego.tolist())
         extrinsics.append(optical_from_carla @ np.linalg.inv(sensor_to_ego) @ rh_to_carla)
         fov = float(camera['cam'].attributes['fov'])
         focal = image.width / (2 * np.tan(np.radians(fov) / 2))
@@ -451,7 +455,13 @@ def _normal_frame_record(car, npcs, cameras, measurements, snapshot):
                    @ np.asarray(box_pose.get_matrix(), dtype=np.float64) @ local_corners)
         boxes.append((world_to_ego @ corners).tolist())
     metadata = dict(frame=int(snapshot.frame), image_frame=int(snapshot.frame),
-                    snapshot_frame=int(snapshot.frame), image_width=measurements[0]['rgb'].width,
+                    snapshot_frame=int(snapshot.frame), rgb_frame_ids=rgb_frame_ids,
+                    ego_world_pose_carla=ego_to_world.tolist(),
+                    camera_world_poses_carla=camera_to_world_poses,
+                    camera_ego_poses_carla=camera_to_ego_poses,
+                    pose_convention='4x4 camera-to-world/camera-to-ego transforms; CARLA x-forward, y-right, z-up',
+                    extrinsics_convention='4x4 CVT ego-right-handed to optical x-right, y-down, z-forward',
+                    image_width=measurements[0]['rgb'].width,
                     image_height=measurements[0]['rgb'].height)
     return boxes, np.asarray(intrinsics), np.asarray(extrinsics), metadata
 
@@ -545,7 +555,8 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
             boxes_1.append(bboxes)
             boxes_2.append(visible)
             if capture_record is not None and len(images) == 1:
-                capture_record.update(extrinsics=extrinsics, metadata=metadata)
+                capture_record.update(intrinsics=intrins, extrinsics=extrinsics,
+                                      metadata=metadata)
         if not images:
             raise RuntimeError('Normal capture produced no admitted frames')
         completed = True
