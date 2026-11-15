@@ -17,6 +17,8 @@ experiment:
   checkpoint_interval: 1000
   log_image_interval: 500
   checkpoint_path: path
+  # Full Lightning continuation is explicit; null always starts a fresh run.
+  resume_checkpoint: null
 
 loader:
   batch_size: 16
