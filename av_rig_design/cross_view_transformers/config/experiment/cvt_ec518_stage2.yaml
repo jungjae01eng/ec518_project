@@ -1,0 +1,65 @@
+# @package _global_
+# Preparation only: run Stage 2 after Stage 1 has demonstrated useful vehicle predictions.
+defaults:
+  - override /data: nuscenes_vehicle
+  - override /loss: null
+  - override /metrics: null
+
+visualization: null
+
+experiment:
+  project: ec518_stage2_multitask
+  uuid: stage2_${now:%m%d_%H%M%S}
+  logger: tensorboard
+  save_dir: ${oc.env:EC518_STAGE2_OUT}
+  checkpoint_path: ${experiment.save_dir}/${experiment.uuid}/checkpoints
+  seed: 2022
+
+# This is a weights-only transition with fresh heads, AdamW and OneCycle state.
+# Preserve the Stage 1 file: native Stage 2 construction also needs it during resume.
+model:
+  _target_: multitask_perception.build_multitask_from_stage1
+  checkpoint_path: ${oc.env:EC518_STAGE1_CHECKPOINT}
+
+loss:
+  _target_: multitask_perception.MultiTaskLoss
+
+metrics:
+  vehicle_iou:
+    _target_: cross_view_transformer.metrics.IoUMetric
+    label_indices: null
+  lane_iou:
+    _target_: cross_view_transformer.metrics.MaskedLaneIoU
+  signal:
+    _target_: cross_view_transformer.metrics.EligibleSignalAccuracy
+
+# Both stages use the same immutable records; task targets stay outside model inputs.
+data:
+  dataset: carla_manifest
+  dataset_dir: ${oc.env:EC518_DATA_ROOT}/train
+  val_dir: ${oc.env:EC518_DATA_ROOT}/val
+  test_dir: ${oc.env:EC518_DATA_ROOT}/test
+  labels_dir: ${data.dataset_dir}
+  expected_task: ec518_multitask
+  load_multitask_targets: true
+  require_complete: true
+  expected_train_samples: 25000
+  expected_val_samples: 1500
+  expected_test_samples: 1500
+  image:
+    h: 224
+    w: 400
+
+loader:
+  batch_size: 1
+  num_workers: 4
+
+# Provisional: choose and record the final budget only after the Stage 1 gate.
+trainer:
+  max_epochs: 1
+  max_steps: 25000
+  gpus: 1
+  precision: 32
+
+scheduler:
+  total_steps: ${trainer.max_steps}

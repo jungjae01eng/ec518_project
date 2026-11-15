@@ -1,6 +1,7 @@
 """Offline label contracts and geometry; no simulator/model construction."""
 
 from copy import deepcopy
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -15,11 +16,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'av_rig_design'))
 from src.multitask_labels import (
     build_lane_bev,
     build_vehicle_bev,
+    dataset_signal_visibility,
     canonical_opendrive_sha256,
     load_plan,
+    load_dataset_plan,
+    lane_boundary_uncertainty,
+    resolve_dataset_signal,
+    static_vehicle_boxes_to_ego,
+    lane_coverage,
+    candidate_lane_negative_roi,
     resolve_governing_signal,
     signal_visibility,
     validate_sample,
+    validate_dataset_sample,
 )
 
 
@@ -588,6 +597,364 @@ class MultitaskLabelsTest(unittest.TestCase):
                 else:
                     self.assertEqual(manifest['status'], 'failed_cleanup')
                     self.assertTrue(manifest['cleanup_errors'])
+
+
+class MulticameraDatasetGeometryTest(unittest.TestCase):
+    """New bulk-data contracts preserve the earlier fixed-camera pilot."""
+
+    @staticmethod
+    def path_point(road, x, distance):
+        return dict(road_id=road, section_id=0, lane_id=1, s_m=100-x,
+                    x=x, y=0., z=0., distance_m=distance)
+
+    def test_topology_signal_association_crosses_roads_without_lane_sign_assumptions(self):
+        path = [self.path_point(19, 0., 0.), self.path_point(20, 10., 10.),
+                self.path_point(20, 30., 30.)]
+        lights = [dict(id=17, stop_waypoints=[self.path_point(20, 10., 0.)]),
+                  dict(id=18, stop_waypoints=[self.path_point(20, 30., 0.)])]
+        result = resolve_dataset_signal(path, lights, path_complete=True, inventory_complete=True)
+        self.assertEqual(result['status'], 'unique')
+        self.assertEqual(result['signal_id'], 17)
+        self.assertEqual(result['stop_distance_m'], 10.)
+        # A second actor at that stop is ambiguous even if its group is shared.
+        lights.append(dict(id=19, stop_waypoints=[self.path_point(20, 10., 0.)]))
+        self.assertEqual(resolve_dataset_signal(path, lights, path_complete=True,
+                         inventory_complete=True)['status'], 'ambiguous')
+
+    def test_incomplete_topology_is_unknown_and_affected_lanes_are_not_stops(self):
+        path = [self.path_point(19, 0., 0.)]
+        self.assertEqual(resolve_dataset_signal(path, [])['status'], 'unresolved')
+        self.assertEqual(resolve_dataset_signal(path, [], path_complete=True,
+                         inventory_complete=True)['status'], 'absent')
+        light = dict(id=1, affected_waypoints=path, stop_waypoints=[])
+        self.assertEqual(resolve_dataset_signal(path, [light], path_complete=True,
+                         inventory_complete=True)['status'], 'unresolved')
+        with self.assertRaises(ValueError):
+            resolve_dataset_signal([self.path_point(19, 1., 2.), self.path_point(19, 2., 1.)],
+                                   [], path_complete=True, inventory_complete=True)
+
+    def test_unreviewed_lane_negatives_remain_unknown_but_observed_paint_survives(self):
+        annotation = teacher()
+        original_lane, _, _ = build_lane_bev(annotation, np.eye(4), BEV)
+        annotation['lane_negative_valid'] = np.zeros((200, 200), bool)
+        lane, valid, evidence = build_lane_bev(annotation, np.eye(4), BEV)
+        np.testing.assert_array_equal(lane, original_lane)
+        np.testing.assert_array_equal(valid, lane.astype(bool))
+        self.assertEqual(evidence['fully_observed_negative_cells'], 0)
+        # Map boundary lines create uncertainty, never a substitute paint target.
+        uncertain = lane_boundary_uncertainty([[[5., 2., 0.], [10., 2., 0.]]], np.eye(4))
+        self.assertTrue(uncertain[80, 104])
+        self.assertFalse(uncertain[100, 100])
+        self.assertEqual(uncertain.dtype, bool)
+        annotation['lane_negative_valid'] = ~uncertain
+        _, reviewed_validity, _ = build_lane_bev(annotation, np.eye(4), BEV)
+        self.assertFalse(reviewed_validity[0, 0, 80, 104])
+
+    def test_static_world_boxes_reorder_lower_face_and_do_not_double_transform(self):
+        # Native vertices interleave lower/upper faces. The map box is already
+        # translated/rotated in world coordinates; the object's pose is not reapplied.
+        local = np.array([[x, y, z] for x in (-2., 2.) for y in (-1., 1.) for z in (-.5, .5)])
+        angle = np.radians(30.)
+        rotation = np.array([[np.cos(angle), -np.sin(angle), 0.],
+                             [np.sin(angle), np.cos(angle), 0.], [0., 0., 1.]])
+        world = local @ rotation.T + [10., 3., 1.]
+        ego = np.eye(4)
+        ego[:3, 3] = [1., 2., 0.]
+        converted = static_vehicle_boxes_to_ego(world[None], ego)
+        np.testing.assert_allclose(converted[0, 2, :4], .5)
+        np.testing.assert_allclose(converted[0, :3].mean(axis=1), [9., 1., 1.])
+        correct = build_vehicle_bev(converted, BEV)
+        raw = np.column_stack([world, np.ones(8)]).T[None]
+        self.assertGreater(int(correct.sum()), 3 * int(build_vehicle_bev(raw, BEV).sum()))
+        empty = static_vehicle_boxes_to_ego(np.empty((0, 8, 3)), ego)
+        self.assertEqual(empty.shape, (0, 4, 8))
+        # A tilted box's lower LOCAL face is not its four lowest WORLD points.
+        pitch = np.radians(30.)
+        tilted_rotation = np.array([[np.cos(pitch), 0., np.sin(pitch)], [0., 1., 0.],
+                                    [-np.sin(pitch), 0., np.cos(pitch)]])
+        tilted_world = local @ tilted_rotation.T + [10., 3., 1.]
+        tilted = static_vehicle_boxes_to_ego(tilted_world[None], np.eye(4))
+        recovered_local = (tilted[0, :3].T - [10., 3., 1.]) @ tilted_rotation
+        np.testing.assert_allclose(recovered_local[:4, 2], -.5)
+        broken = world.copy()
+        broken[0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            static_vehicle_boxes_to_ego(broken[None], ego)
+
+    def test_lane_coverage_requires_substantial_distributed_known_negatives(self):
+        lane, valid = np.zeros((1, 200, 200), np.uint8), np.ones((1, 200, 200), bool)
+        self.assertTrue(lane_coverage(lane, valid)['passes'])
+        valid[:] = False
+        valid[0, 100, 100] = True
+        self.assertFalse(lane_coverage(lane, valid)['passes'])
+        # Sufficient cell counts concentrated in one negative tile still fail.
+        valid[0, :50, :50] = True
+        valid[0, 100:150, 100:150] = True
+        lane[0, 100:150, 100:150] = 1
+        coverage = lane_coverage(lane, valid)
+        self.assertGreaterEqual(coverage['negative_cells'], 2000)
+        self.assertGreaterEqual(coverage['total_valid_cells'], 4000)
+        self.assertEqual(coverage['qualifying_tiles'], 1)
+        self.assertFalse(coverage['passes'])
+
+    def test_negative_roi_is_only_a_candidate_and_does_not_change_raw_depth(self):
+        annotation = teacher(200)
+        annotation['road_tag'] = 1
+        original_depth = annotation['depth_m'].copy()
+        candidate, evidence = candidate_lane_negative_roi(annotation, np.eye(4), BEV)
+        self.assertTrue(evidence['visual_review_required'])
+        self.assertEqual(evidence['status'], 'candidate_requires_rendered_review')
+        self.assertGreater(int(candidate.sum()), 0)
+        self.assertLess(int(candidate.sum()), evidence['unrestricted_geometric_valid_cells'])
+        np.testing.assert_array_equal(annotation['depth_m'], original_depth)
+        annotation['depth_m'][:] = np.nan
+        unknown, unknown_evidence = candidate_lane_negative_roi(annotation, np.eye(4), BEV)
+        self.assertFalse(unknown.any())
+        self.assertFalse(unknown_evidence['coverage']['passes'])
+
+    def test_combined_vehicle_scope_retains_static_component_provenance(self):
+        arrays = self.dataset_sample(1)
+        raw = np.array([[[x, y, z] for x in (9., 11.) for y in (2., 4.) for z in (0., 2.)]])
+        static = static_vehicle_boxes_to_ego(raw, arrays['ego_world_pose_carla'])
+        metadata = json.loads(arrays['metadata_json'])
+        metadata.update(vehicle_label_scope='npc_and_static_vehicle_components_excluding_ego',
+            static_vehicle_components=[dict(id=13801854858346203118, name='reviewed static car', semantic_type='Car')])
+        arrays.update(npc_vehicle_boxes_ego_carla=np.empty((0, 4, 8)),
+            static_vehicle_boxes_world_carla=raw, static_vehicle_boxes_ego_carla=static,
+            vehicle_boxes_ego_carla=static, bev=build_vehicle_bev(static, BEV)[0],
+            metadata_json=json.dumps(metadata))
+        self.assertEqual(arrays['bev'][0, 80, 106], 1)
+        validate_dataset_sample(arrays)
+        altered = deepcopy(arrays)
+        altered['static_vehicle_boxes_ego_carla'][0, 0, 0] += .2
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(altered)
+        altered = deepcopy(arrays)
+        altered['vehicle_boxes_ego_carla'] = np.empty((0, 4, 8))
+        altered['bev'][:] = 0
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(altered)
+
+    @staticmethod
+    def dataset_sample(count):
+        optical_from_carla = np.array([[0., 1., 0., 0.], [0., 0., -1., 0.],
+                                      [1., 0., 0., 0.], [0., 0., 0., 1.]])
+        extrinsics = optical_from_carla @ np.diag([1., -1., 1., 1.])
+        intrinsic = np.array([[200., 0., 200.], [0., 200., 112.], [0., 0., 1.]], np.float32)
+        meta = dict(label_frame=10, signal_frame=10, signal_association=dict(status='unique'),
+                    signal_presence=True, signal_presence_valid=True,
+                    signal_visibility=[dict(in_fov=False, occlusion_checked=False, visible=None)
+                                       for _ in range(count)])
+        return dict(image=np.zeros((count, 3, 224, 400), np.uint8),
+                    intrinsics=np.repeat(intrinsic[None], count, axis=0),
+                    extrinsics=np.repeat(extrinsics.astype(np.float32)[None], count, axis=0),
+                    camera_world_poses_carla=np.repeat(np.eye(4)[None], count, axis=0),
+                    camera_ego_poses_carla=np.repeat(np.eye(4)[None], count, axis=0),
+                    ego_world_pose_carla=np.eye(4), rgb_frame_ids=np.full(count, 10, np.int64),
+                    snapshot_frame=np.int64(10), rig_configuration=np.tile([0., 0., 1.5, 0., 0., 90.], (count, 1)),
+                    bev=np.zeros((1, 200, 200), np.uint8),
+                    vehicle_boxes_ego_carla=np.zeros((0, 4, 8)),
+                    lane_bev=np.zeros((1, 200, 200), np.uint8), lane_valid=np.zeros((1, 200, 200), bool),
+                    signal_state=np.int64(0), signal_eligible=np.bool_(True), metadata_json=json.dumps(meta),
+                    teacher_frame=np.int64(10), teacher_semantic_ids=np.zeros((2, 2), np.uint8),
+                    teacher_depth_m=np.ones((2, 2), np.float32), teacher_intrinsics=intrinsic.copy(),
+                    teacher_negative_valid=np.zeros((200, 200), bool),
+                    teacher_sensor_to_world=np.eye(4))
+
+    def test_one_two_six_camera_samples_keep_invisible_governing_signals_eligible(self):
+        for count in (1, 2, 6):
+            with self.subTest(cameras=count):
+                self.assertEqual(validate_dataset_sample(self.dataset_sample(count)), count)
+
+    def test_bulk_sample_rejects_stale_calibration_frames_and_false_visibility(self):
+        original = self.dataset_sample(2)
+        changed = deepcopy(original)
+        changed['rgb_frame_ids'][1] = 9
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        changed['extrinsics'][1, 0, 3] = .5
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        changed['intrinsics'][1, 0, 0] += 10.
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        changed['teacher_frame'] = np.int64(9)
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        changed['teacher_depth_m'][0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        changed['lane_valid'][0, 100, 100] = True
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+        changed = deepcopy(original)
+        meta = json.loads(changed['metadata_json'])
+        meta['signal_visibility'][0]['visible'] = True
+        changed['metadata_json'] = json.dumps(meta)
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(changed)
+
+    def test_confirmed_absent_is_masked_and_ambiguity_is_not_absence(self):
+        arrays = self.dataset_sample(1)
+        meta = json.loads(arrays['metadata_json'])
+        meta.update(signal_association=dict(status='absent'), signal_presence=False, signal_presence_valid=True)
+        arrays.update(signal_state=np.int64(-1), signal_eligible=np.bool_(False), metadata_json=json.dumps(meta))
+        validate_dataset_sample(arrays)
+        meta['signal_association']['status'] = 'ambiguous'
+        arrays['metadata_json'] = json.dumps(meta)
+        with self.assertRaises(ValueError):
+            validate_dataset_sample(arrays)
+        meta.update(signal_presence=None, signal_presence_valid=False)
+        arrays['metadata_json'] = json.dumps(meta)
+        validate_dataset_sample(arrays)
+
+    def test_dataset_plan_keeps_distinct_maps_and_original_camera_bounds(self):
+        path = Path(__file__).resolve().parents[1] / 'av_rig_design/configs/multitask_dataset.yaml'
+        plan = load_dataset_plan(path)
+        with tempfile.TemporaryDirectory() as directory:
+            invalid = deepcopy(plan)
+            invalid['splits']['val']['map_name'] = invalid['splits']['train']['map_name']
+            tmp = Path(directory) / 'plan.yaml'
+            tmp.write_text(yaml.safe_dump(invalid))
+            with self.assertRaises(ValueError):
+                load_dataset_plan(tmp)
+            invalid = deepcopy(plan)
+            invalid['camera']['bounds']['fov'][0] = 20.
+            tmp.write_text(yaml.safe_dump(invalid))
+            with self.assertRaises(ValueError):
+                load_dataset_plan(tmp)
+            invalid = deepcopy(plan)
+            invalid['scene']['unique_signal_fraction'] = .5
+            tmp.write_text(yaml.safe_dump(invalid))
+            with self.assertRaises(ValueError):
+                load_dataset_plan(tmp)
+            invalid_scope = deepcopy(plan)
+            invalid_scope['vehicle_label_scope'] = 'npc_only'
+            invalid_types = deepcopy(plan)
+            invalid_types['static_vehicle_classes'].remove('Train')
+            invalid_quality = deepcopy(plan)
+            invalid_quality['lane_quality']['min_negative_cells'] = 1
+            for invalid in (invalid_scope, invalid_types, invalid_quality):
+                tmp.write_text(yaml.safe_dump(invalid))
+                with self.assertRaises(ValueError):
+                    load_dataset_plan(tmp)
+
+    def test_signal_visibility_uses_governing_head_semantics_and_depth(self):
+        # Camera is two metres above the road; the governing head is ten metres ahead.
+        relative_pose = np.eye(4)
+        relative_pose[2, 3] = 2.
+        optical_from_carla = np.array([[0., 1., 0., 0.], [0., 0., -1., 0.],
+                                      [1., 0., 0., 0.], [0., 0., 0., 1.]])
+        extrinsics = optical_from_carla @ np.linalg.inv(relative_pose) @ np.diag([1., -1., 1., 1.])
+        intrinsic = np.array([[40., 0., 20.], [0., 40., 20.], [0., 0., 1.]])
+        head = np.array([[x, y, z] for x in (9.5, 10.5) for y in (-1., 1.) for z in (1., 3.)])
+        semantic = np.zeros((40, 40), np.uint8)
+        semantic[20, 20] = 7
+
+        def measured(boxes, depth, semantics=semantic, **kwargs):
+            return dataset_signal_visibility(boxes, intrinsic, extrinsics, np.eye(4),
+                                             semantics, depth, 7, **kwargs)
+
+        result = measured([head], np.full((40, 40), 9.5, np.float32))
+        self.assertTrue(result['visible'])
+        self.assertTrue(result['visibility_valid'])
+        self.assertEqual(result['matched_semantic_depth_pixels'], 1)
+        # Another light farther down the same image ray is not the governing head.
+        unmatched = measured([head], np.full((40, 40), 30., np.float32))
+        self.assertIsNone(unmatched['visible'])
+        self.assertFalse(unmatched['visibility_valid'])
+        offscreen = measured([head + [0., 100., 0.]], np.full((40, 40), 30., np.float32))
+        self.assertFalse(offscreen['visible'])
+        self.assertEqual(offscreen['reason'], 'all_governing_heads_outside_image')
+        foreground = measured([head], np.full((40, 40), 5., np.float32), np.zeros_like(semantic))
+        self.assertFalse(foreground['visible'])
+        self.assertEqual(foreground['reason'], 'all_in_frame_head_rays_occluded')
+        self.assertIsNone(measured([], np.ones((40, 40), np.float32))['visible'])
+        absent = measured([], np.ones((40, 40), np.float32), signal_present=False)
+        self.assertIsNone(absent['visible'])
+        self.assertEqual(absent['reason'], 'no_governing_signal')
+
+
+class DatasetLightRestorationTests(unittest.TestCase):
+    """RPC commands can arrive after the first synchronous snapshot."""
+
+    def test_original_states_are_set_once_and_confirmed_on_second_tick(self):
+        from collect_labels import _restore_dataset_light_states
+        light = Mock(id=119)
+        light.get_opendrive_id.return_value = '1631'
+        light.get_state.side_effect = ['Green', 'Red']
+        light.is_frozen.return_value = True
+        world = Mock()
+        world.tick.side_effect = [101, 102]
+        observations = []
+        with patch('collect_labels.monotonic', return_value=0.):
+            _restore_dataset_light_states(world, [(light, 'Red', False)], 1., observations)
+        light.set_state.assert_called_once_with('Red')
+        self.assertEqual(world.tick.call_count, 2)
+        self.assertEqual([item['frame'] for item in observations], [101, 102])
+        self.assertEqual(observations[0]['mismatched_actor_ids'], [119])
+        self.assertEqual(observations[1]['mismatched_actor_ids'], [])
+        self.assertEqual(observations[0]['lights'][0]['opendrive_id'], '1631')
+
+    def test_persistent_light_mismatch_fails_after_three_ticks(self):
+        from collect_labels import _restore_dataset_light_states
+        light = Mock(id=119)
+        light.get_opendrive_id.return_value = '1631'
+        light.get_state.return_value = 'Green'
+        light.is_frozen.return_value = True
+        world = Mock()
+        world.tick.side_effect = [101, 102, 103]
+        observations = []
+        with patch('collect_labels.monotonic', return_value=0.):
+            with self.assertRaises(RuntimeError):
+                _restore_dataset_light_states(world, [(light, 'Red', False)], 1., observations)
+        light.set_state.assert_called_once_with('Red')
+        self.assertEqual(world.tick.call_count, 3)
+        self.assertEqual(len(observations), 3)
+        self.assertTrue(all(item['mismatched_actor_ids'] == [119] for item in observations))
+
+    def test_light_confirmation_stops_at_deadline(self):
+        from collect_labels import _restore_dataset_light_states
+        light = Mock(id=119)
+        world = Mock()
+        with patch('collect_labels.monotonic', return_value=2.):
+            with self.assertRaises(TimeoutError):
+                _restore_dataset_light_states(world, [(light, 'Red', False)], 1., [])
+        light.set_state.assert_called_once_with('Red')
+        world.tick.assert_not_called()
+
+    def test_freeze_confirmation_waits_passively_for_fresh_snapshot(self):
+        from collect_labels import _confirm_dataset_light_freeze_flags
+        light = Mock(id=119)
+        light.is_frozen.side_effect = [True, False]
+        world = Mock()
+        world.get_snapshot.side_effect = [SimpleNamespace(frame=101), SimpleNamespace(frame=102)]
+        observations = []
+        with patch('collect_labels.monotonic', return_value=0.):
+            _confirm_dataset_light_freeze_flags(world, [(light, 'Red', False)], 1., observations)
+        world.wait_for_tick.assert_called_once_with(1.)
+        world.tick.assert_not_called()
+        light.freeze.assert_not_called()
+        self.assertEqual([item['frame'] for item in observations], [101, 102])
+
+    def test_persistent_freeze_flag_mismatch_fails_at_deadline(self):
+        from collect_labels import _confirm_dataset_light_freeze_flags
+        light = Mock(id=119)
+        light.is_frozen.return_value = True
+        world = Mock()
+        world.get_snapshot.side_effect = [SimpleNamespace(frame=101), SimpleNamespace(frame=102)]
+        observations = []
+        with patch('collect_labels.monotonic', side_effect=[0., 2.]):
+            with self.assertRaises(TimeoutError):
+                _confirm_dataset_light_freeze_flags(world, [(light, 'Red', False)], 1., observations)
+        world.wait_for_tick.assert_called_once_with(1.)
+        world.tick.assert_not_called()
+        self.assertEqual(len(observations), 2)
 
 
 if __name__ == '__main__':

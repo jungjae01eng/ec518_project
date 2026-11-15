@@ -460,6 +460,438 @@ def collect(plan, output, client=None):
             print('Cleanup also failed: ' + '; '.join(failures), file=sys.stderr)
 
 
+def dataset_light_records(world):
+    """Read every controller's actual stop lanes, including their world positions."""
+    records = []
+    for light in world.get_actors().filter('traffic.traffic_light'):
+        stops = []
+        for waypoint in light.get_stop_waypoints():
+            point = waypoint.transform.location
+            stops.append(dict(_waypoint_record(waypoint), x=point.x, y=point.y, z=point.z))
+        affected = []
+        for waypoint in light.get_affected_lane_waypoints():
+            point = waypoint.transform.location
+            affected.append(dict(_waypoint_record(waypoint), x=point.x, y=point.y, z=point.z))
+        # Affected lanes veto false "no controller" cases; they never assign a label.
+        records.append(dict(id=light.id, opendrive_id=light.get_opendrive_id(),
+                            stop_waypoints=stops, affected_waypoints=affected))
+    return records
+
+
+def dataset_static_vehicle_records(world, semantic_types):
+    """Read world-space vehicle components; IDs stay JSON integers, never float64."""
+    import carla
+    records = []
+    for name in semantic_types:
+        for obj in world.get_environment_objects(getattr(carla.CityObjectLabel, name)):
+            corners = obj.bounding_box.get_world_vertices(carla.Transform())
+            records.append(dict(id=int(obj.id), name=obj.name, semantic_type=name,
+                                world_corners_raw=[[point.x, point.y, point.z] for point in corners]))
+    return sorted(records, key=lambda record: (record['semantic_type'], record['name'], record['world_corners_raw']))
+
+
+def static_vehicle_geometry_hash(records):
+    """Pin map geometry without depending on runtime IDs or duplicate instance counts."""
+    geometry = [{key: record[key] for key in ('name', 'semantic_type', 'world_corners_raw')} for record in records]
+    return hashlib.sha256(json.dumps(geometry, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def dataset_catalog(client, plan, split):
+    """Inventory complete incoming paths without spawning, ticking or changing lights."""
+    from src.multitask_labels import resolve_dataset_signal
+    world = client.get_world()
+    road_map = world.get_map()
+    expected_map = plan['splits'][split]['map_name']
+    if road_map.name.split('/')[-1] != expected_map:
+        raise ValueError(f'Expected {expected_map}; load the declared map before cataloging')
+    if world.get_settings().synchronous_mode or any(
+            actor.type_id.startswith(('vehicle.', 'walker.', 'sensor.')) for actor in world.get_actors()):
+        raise ValueError('Dataset catalog requires an unused asynchronous world')
+    records = dataset_light_records(world)
+    stable_lights = {record['id']: record['opendrive_id'] for record in records}
+    candidates, rejected = {}, {}
+    low, high = plan['scene']['approach_distance_m']
+    # Waypoint.next follows driving direction, including positive OpenDRIVE lanes.
+    for start in road_map.generate_waypoints(5.0):
+        if start.is_junction:
+            continue
+        path, waypoint, distance, junction = [], start, 0., None
+        for _ in range(int(high / .5) + 2):
+            point = waypoint.transform.location
+            path.append(dict(_waypoint_record(waypoint), x=point.x, y=point.y, z=point.z,
+                             distance_m=distance))
+            following = waypoint.next(.5)
+            if not following:
+                break
+            if all(item.is_junction for item in following):
+                junction_ids = {item.get_junction().id for item in following}
+                if len(junction_ids) == 1:
+                    junction = next(iter(junction_ids))
+                break
+            if len(following) != 1 or following[0].is_junction:
+                break
+            distance += waypoint.transform.location.distance(following[0].transform.location)
+            waypoint = following[0]
+            if distance > high:
+                break
+        if junction is None or not low <= distance <= high:
+            continue
+        association = resolve_dataset_signal(path, records,
+            max_distance_m=plan['scene']['max_signal_distance_m'],
+            path_complete=True, inventory_complete=True)
+        status = association['status']
+        if status not in ('unique', 'absent'):
+            rejected[status] = rejected.get(status, 0) + 1
+            continue
+        key = (junction, start.road_id, start.section_id, start.lane_id)
+        # One stable approach per lane; prefer an ego position about 25 m upstream.
+        score = abs(distance - 25.)
+        if key in candidates and candidates[key][0] <= score:
+            continue
+        entry = dict(approach_id=':'.join(map(str, key)), junction_id=junction,
+                     approach=_waypoint_record(start), path=path, status=status,
+                     approach_world_pose_carla=start.transform.get_matrix(),
+                     approach_pitch_degrees=float(start.transform.rotation.pitch),
+                     approach_roll_degrees=float(start.transform.rotation.roll),
+                     path_height_span_m=float(max(point['z'] for point in path) - min(point['z'] for point in path)),
+                     distance_to_junction_m=distance,
+                     signal_opendrive_id=(stable_lights[association['signal_id']] if status == 'unique' else None))
+        candidates[key] = (score, entry)
+    approaches = [pair[1] for _, pair in sorted(candidates.items())]
+    counts = {status: sum(item['status'] == status for item in approaches) for status in ('unique', 'absent')}
+    # Actor IDs change on reload; freeze only OpenDRIVE identities and map geometry.
+    light_inventory = sorted((dict(opendrive_id=record['opendrive_id'], stop_waypoints=record['stop_waypoints'],
+                                   affected_waypoints=record['affected_waypoints'])
+                              for record in records), key=lambda record: str(record['opendrive_id']))
+    static_vehicles = dataset_static_vehicle_records(world, plan['static_vehicle_classes'])
+    return dict(schema_version=1, split=split, map_name=expected_map,
+                map_fingerprint=canonical_opendrive_sha256(road_map.to_opendrive()),
+                server_version=client.get_server_version(), approaches=approaches,
+                approach_counts=counts, light_inventory=light_inventory,
+                vehicle_label_scope=plan['vehicle_label_scope'],
+                static_vehicle_classes=plan['static_vehicle_classes'],
+                static_vehicle_component_count=len(static_vehicles),
+                static_vehicle_geometry_sha256=static_vehicle_geometry_hash(static_vehicles),
+                rejected_approach_counts=rejected,
+                association='Driving-direction path before first junction; actual stop-waypoint matching')
+
+
+def _dataset_teacher_sensors(context, plan, waypoint):
+    """Leave annotation sensors alive so paint and rig RGB share the admitted tick."""
+    import carla
+    cfg = plan['paint_teacher']
+    pose = waypoint.transform
+    teacher_pose = carla.Transform(
+        carla.Location(pose.location.x, pose.location.y, pose.location.z + cfg['height_m']),
+        carla.Rotation(pitch=-90., yaw=pose.rotation.yaw))
+    return _dataset_auxiliary_sensors(context, cfg, teacher_pose, ('rgb', 'semantic_segmentation', 'depth'))
+
+
+def _dataset_auxiliary_sensors(context, cfg, pose, kinds, parent=None):
+    """Register paired annotation sensors before any later initialization can fail."""
+    sensors = []
+    for kind in kinds:
+        blueprint = context['world'].get_blueprint_library().find('sensor.camera.' + kind)
+        for key, value in dict(image_size_x=cfg['width'], image_size_y=cfg['height'],
+                               fov=cfg['fov'], sensor_tick=0.).items():
+            blueprint.set_attribute(key, str(value))
+        if parent is None:
+            actor = context['world'].spawn_actor(blueprint, pose)
+        else:
+            actor = context['world'].spawn_actor(blueprint, pose, attach_to=parent)
+        sensor = _register(context, actor, kind + '_sensor')
+        frames = queue.Queue()
+        sensor.listen(frames.put)
+        sensors.append((sensor, frames))
+    return sensors
+
+
+def visibility_any(values):
+    """Combine view evidence without turning an unknown view into a negative."""
+    if any(value is True for value in values):
+        return True
+    return None if any(value is None for value in values) else False
+
+
+def _restore_dataset_light_states(world, saved_lights, deadline, observations):
+    """Confirm asynchronous light commands on at most three owned frozen ticks."""
+    for light, state, _ in saved_lights:
+        light.set_state(state)
+    for attempt in range(1, 4):
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError('Dataset light restoration deadline expired')
+        frame = world.tick(remaining)
+        states = [dict(actor_id=int(light.id), opendrive_id=light.get_opendrive_id(),
+                       expected=str(state), observed=str(light.get_state()), frozen=bool(light.is_frozen()))
+                  for light, state, _ in saved_lights]
+        mismatches = [item['actor_id'] for item in states
+                      if item['observed'] != item['expected'] or not item['frozen']]
+        observations.append(dict(attempt=attempt, frame=int(frame), lights=states,
+                                 mismatched_actor_ids=mismatches))
+        if not mismatches:
+            return
+    raise RuntimeError('Original light states were not confirmed while frozen: '
+                       + repr(observations[-1]))
+
+
+def _confirm_dataset_light_freeze_flags(world, saved_lights, deadline, observations):
+    """Wait for restored freeze flags in fresh asynchronous snapshots, without ticks."""
+    while True:
+        flags = [dict(actor_id=int(light.id), expected=frozen, observed=bool(light.is_frozen()))
+                 for light, _, frozen in saved_lights]
+        observations.append(dict(frame=int(world.get_snapshot().frame), lights=flags))
+        if all(item['expected'] == item['observed'] for item in flags):
+            return
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise TimeoutError('Original traffic-light freeze flags differ after cleanup')
+        world.wait_for_tick(remaining)
+
+
+def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, signal_state,
+                           lane_negative_valid=None, cleanup_record=None):
+    """Capture one static scene/rig with current vehicle, paint and signal labels.
+
+    This is EC518 research data. It does not reproduce DISeR's moving traffic.
+    Every created actor belongs to this capture; a finally block restores the world.
+    """
+    import carla
+    from src import sim_nuscenes as sim
+    from src.multitask_labels import (dataset_signal_visibility, lane_coverage, resolve_dataset_signal,
+                                     static_vehicle_boxes_to_ego)
+    started = monotonic()
+    world = client.get_world()
+    if world.get_map().name.split('/')[-1] != catalog['map_name']:
+        raise ValueError('Dataset map changed after its frozen catalog')
+    if world.get_settings().synchronous_mode or any(
+            actor.type_id.startswith(('vehicle.', 'walker.', 'sensor.')) for actor in world.get_actors()):
+        raise ValueError('Capture requires an exclusive empty asynchronous world')
+    records = dataset_light_records(world)
+    association = resolve_dataset_signal(approach['path'], records,
+        max_distance_m=plan['scene']['max_signal_distance_m'], path_complete=True, inventory_complete=True)
+    if association['status'] != approach['status']:
+        raise ValueError('Governing-signal association differs from the frozen catalog')
+    static_records = dataset_static_vehicle_records(world, plan['static_vehicle_classes'])
+    if static_vehicle_geometry_hash(static_records) != catalog['static_vehicle_geometry_sha256']:
+        raise ValueError('Static vehicle geometry differs from the frozen map inventory')
+    lights = list(world.get_actors().filter('traffic.traffic_light'))
+    governing = world.get_actor(association['signal_id']) if association['status'] == 'unique' else None
+    if governing is not None and governing.get_opendrive_id() != approach['signal_opendrive_id']:
+        raise ValueError('Governing controller identity changed')
+    saved_lights = [(light, light.get_state(), bool(light.is_frozen())) for light in lights]
+    if len({row[2] for row in saved_lights}) > 1:
+        raise ValueError('Global freeze API cannot restore mixed initial freeze flags')
+    context = sim._normal_context(world, client)
+    rng = np.random.default_rng(scene_seed)
+    result, primary_error, lights_modified = None, None, False
+    try:
+        # Hold actors and controller state fixed; only this function advances ticks.
+        settings = world.get_settings()
+        settings.synchronous_mode = True
+        settings.fixed_delta_seconds = plan['fixed_delta_seconds']
+        settings.no_rendering_mode = False
+        world.apply_settings(settings)
+        if lights:
+            lights_modified = True
+            lights[0].freeze(True)
+        if governing is not None:
+            governing.set_state(getattr(carla.TrafficLightState, ('Red', 'Yellow', 'Green')[signal_state]))
+        weights = np.array([sim.weather_ps[key] for key in sim.weather_ps])
+        weather_key = list(sim.weather_ps)[int(rng.choice(len(weights), p=weights / weights.sum()))]
+        world.set_weather(sim.name2weather[weather_key])
+        road_map = world.get_map()
+        spec = approach['approach']
+        waypoint = road_map.get_waypoint_xodr(spec['road_id'], spec['lane_id'], spec['s_m'])
+        if waypoint is None or waypoint.section_id != spec['section_id']:
+            raise ValueError('Frozen ego approach no longer exists')
+        pose = waypoint.transform
+        pose.location.z += plan['scene']['spawn_clearance_m']
+        ego = _spawn_vehicle(context, dict(blueprint='vehicle.tesla.model3'), pose)
+        blueprints = [bp for bp in world.get_blueprint_library().filter('vehicle.*')
+                      if bp.has_attribute('number_of_wheels') and int(bp.get_attribute('number_of_wheels')) == 4]
+        nearby = [wp for wp in road_map.generate_waypoints(3.)
+                  if 5. < wp.transform.location.distance(waypoint.transform.location) < plan['scene']['npc_radius_m']]
+        npc_min, npc_max = plan['scene']['npc_count']
+        requested_npcs = int(rng.integers(npc_min, npc_max + 1))
+        npcs = []
+        for index in rng.permutation(len(nearby)):
+            if len(npcs) == requested_npcs:
+                break
+            blueprint = blueprints[int(rng.integers(len(blueprints)))]
+            if blueprint.has_attribute('color'):
+                blueprint.set_attribute('color', ','.join(map(str, rng.integers(0, 256, 3))))
+            npc_pose = nearby[int(index)].transform
+            npc_pose.location.z += plan['scene']['spawn_clearance_m']
+            try:
+                npc = world.spawn_actor(blueprint, npc_pose)
+            except RuntimeError:
+                continue
+            _register(context, npc, 'vehicle')
+            npc.set_simulate_physics(False)
+            npcs.append(npc)
+        if len(npcs) != requested_npcs:
+            raise RuntimeError(f'Only {len(npcs)}/{requested_npcs} static traffic actors could spawn')
+        cameras, _ = sim.get_cameras(rig, None, rig[0][-1], world, plan['camera']['width'],
+            plan['camera']['height'], ego, None, False,
+            on_spawn=lambda actor, role: _register(context, actor, role))
+        auxiliary = []
+        for x, y, z, pitch, yaw, fov in rig:
+            mount = carla.Transform(carla.Location(x=x, y=y, z=z), carla.Rotation(pitch=pitch, yaw=yaw))
+            cfg = dict(width=plan['camera']['width'], height=plan['camera']['height'], fov=fov)
+            auxiliary.append(_dataset_auxiliary_sensors(context, cfg, mount, ('semantic_segmentation', 'depth'), ego))
+        teachers = _dataset_teacher_sensors(context, plan, waypoint)
+        setup_done = monotonic()
+        # Drain every modality on every tick to bound sensor queues during warmup.
+        for _ in range(plan['warmup_frames'] + 1):
+            frame = world.tick(plan['timeout'])
+            rgb, _, measurements = sim.render(cameras, None, 0, True, False, frame=frame,
+                                              timeout=plan['timeout'], return_measurements=True)
+            teacher_images = [sim.receive_frame(frames, frame, plan['timeout']) for _, frames in teachers]
+            view_annotations = [[sim.receive_frame(frames, frame, plan['timeout']) for _, frames in pair]
+                                for pair in auxiliary]
+            snapshot = world.get_snapshot()
+            if snapshot.frame != frame:
+                raise RuntimeError('Another client advanced the dataset world')
+        capture_done = monotonic()
+        boxes, intrinsics, extrinsics, metadata = sim._normal_frame_record(ego, npcs, cameras, measurements, snapshot)
+        npc_boxes = np.asarray(boxes, np.float64).reshape(-1, 4, 8)
+        camera_semantic, camera_depth = [], []
+        for measured, pair in zip(measurements, view_annotations):
+            if any(image.frame != frame or not np.allclose(image.transform.get_matrix(),
+                    measured['rgb'].transform.get_matrix(), atol=1e-6) for image in pair):
+                raise ValueError('Rig RGB/semantic/depth frames or measured poses differ')
+            raw_semantic = np.frombuffer(pair[0].raw_data, np.uint8).reshape(pair[0].height, pair[0].width, 4)
+            raw_depth = np.frombuffer(pair[1].raw_data, np.uint8).reshape(pair[1].height, pair[1].width, 4)
+            camera_semantic.append(raw_semantic[:, :, 2].copy())
+            camera_depth.append(((raw_depth[:, :, 2].astype(np.float32) + 256 * raw_depth[:, :, 1].astype(np.float32)
+                                  + 65536 * raw_depth[:, :, 0].astype(np.float32)) * (1000 / 16777215)).astype(np.float32))
+        raw = [np.frombuffer(image.raw_data, np.uint8).reshape(image.height, image.width, 4)
+               for image in teacher_images]
+        cfg = plan['paint_teacher']
+        fov = float(teachers[0][0].attributes['fov'])
+        focal = cfg['width'] / (2 * np.tan(np.radians(fov) / 2))
+        teacher = dict(rgb=raw[0][:, :, :3][:, :, ::-1].copy(), semantic=raw[1][:, :, 2].copy(),
+            depth_m=((raw[2][:, :, 2].astype(np.float32) + 256 * raw[2][:, :, 1].astype(np.float32)
+                      + 65536 * raw[2][:, :, 0].astype(np.float32)) * (1000 / 16777215)).astype(np.float32),
+            intrinsics=np.array([[focal, 0., cfg['width'] / 2], [0., focal, cfg['height'] / 2], [0., 0., 1.]]),
+            sensor_to_world=np.asarray(teacher_images[0].transform.get_matrix()),
+            roadline_tag=int(carla.CityObjectLabel.RoadLines), frame=int(frame),
+            rgb_frame=teacher_images[0].frame, semantic_frame=teacher_images[1].frame,
+            depth_frame=teacher_images[2].frame, ground_z=waypoint.transform.location.z,
+            depth_convention=cfg['depth_convention'], max_ground_error_m=cfg['max_ground_error_m'])
+        if any(image.frame != frame or (image.width, image.height) != (cfg['width'], cfg['height'])
+               or not np.allclose(image.transform.get_matrix(), teacher['sensor_to_world'], atol=1e-6)
+               for image in teacher_images):
+            raise ValueError('Teacher modalities do not share the admitted frame and geometry')
+        ego_to_world = np.asarray(snapshot.find(ego.id).get_transform().get_matrix())
+        # Environment boxes are already WORLD coordinates. Reorder bottom corners
+        # before transforming once into ego, then union with current-frame NPCs.
+        static_world_boxes = np.asarray([record['world_corners_raw'] for record in static_records], np.float64).reshape(-1, 8, 3)
+        static_ego_boxes = static_vehicle_boxes_to_ego(static_world_boxes, ego_to_world)
+        boxes = np.concatenate((npc_boxes, static_ego_boxes), axis=0)
+        # New maps have no inherited paint review: unreviewed negatives stay unknown.
+        teacher['lane_negative_valid'] = (np.zeros((200, 200), bool) if lane_negative_valid is None
+                                           else np.asarray(lane_negative_valid, bool))
+        lane, valid, paint = build_lane_bev(teacher, ego_to_world, plan['bev'])
+        boxes_world = []
+        if governing is not None:
+            boxes_world = [[[point.x, point.y, point.z] for point in box.get_world_vertices(carla.Transform())]
+                           for box in governing.get_light_boxes()]
+            state_readback = str(governing.get_state()).split('.')[-1]
+            if state_readback != ('Red', 'Yellow', 'Green')[signal_state] or not governing.is_frozen():
+                raise ValueError('Captured governing state differs from the requested frozen phase')
+        else:
+            state_readback = None
+        visible = [dataset_signal_visibility(boxes_world, K, E, ego_to_world, semantic, depth,
+                    int(carla.CityObjectLabel.TrafficLight), signal_present=governing is not None)
+                   for K, E, semantic, depth in zip(intrinsics, extrinsics, camera_semantic, camera_depth)]
+        if world.get_snapshot().frame != frame:
+            raise RuntimeError('World advanced during dataset label construction')
+        metadata.update(label_frame=int(frame), signal_frame=int(frame), lane_source_frame=int(frame),
+            signal_association=association, signal_presence=governing is not None, signal_presence_valid=True,
+            signal_visibility=visible, signal_any_in_fov=visibility_any([item['in_fov'] for item in visible]),
+            signal_visible=visibility_any([item['visible'] for item in visible]),
+            actual_signal_state=state_readback, approach_id=approach['approach_id'],
+            governing_signal_boxes_world_carla=boxes_world, traffic_light_semantic_tag=int(carla.CityObjectLabel.TrafficLight),
+            junction_id=approach['junction_id'], map_fingerprint=catalog['map_fingerprint'],
+            map_name=catalog['map_name'], scene_seed=int(scene_seed), weather_key=int(weather_key),
+            weather=sim._scalar_attributes(world.get_weather()), requested_npcs=requested_npcs,
+            actual_npcs=len(npcs), static_actors=True, paint=paint, lane_status='candidate_unverified',
+            ego_blueprint=ego.type_id, ego_color=ego.attributes.get('color'),
+            npc_actors=[dict(actor_id=int(npc.id), blueprint=npc.type_id,
+                             color=npc.attributes.get('color'),
+                             world_pose_carla=snapshot.find(npc.id).get_transform().get_matrix()) for npc in npcs],
+            world_settings=sim._scalar_attributes(world.get_settings()),
+            vehicle_label_scope=plan['vehicle_label_scope'],
+            static_vehicle_components=[{key: record[key] for key in ('id', 'name', 'semantic_type')}
+                                       for record in static_records],
+            static_vehicle_component_count=len(static_records),
+            static_vehicle_geometry_sha256=catalog['static_vehicle_geometry_sha256'],
+            lane_coverage=lane_coverage(lane[0], valid[0]),
+            teacher_ground_z=teacher['ground_z'], roadline_tag=teacher['roadline_tag'],
+            road_semantic_tag=int(carla.CityObjectLabel.Roads),
+            teacher_depth_convention=cfg['depth_convention'], max_ground_error_m=cfg['max_ground_error_m'])
+        result = dict(image=np.asarray(rgb, np.uint8).transpose(0, 3, 1, 2),
+            intrinsics=intrinsics.astype(np.float32), extrinsics=extrinsics.astype(np.float32),
+            bev=build_vehicle_bev(boxes, plan['bev'])[0], lane_bev=lane[0], lane_valid=valid[0],
+            signal_state=np.array(signal_state if governing is not None else -1, np.int64),
+            signal_eligible=np.array(governing is not None, bool),
+            camera_world_poses_carla=np.asarray(metadata['camera_world_poses_carla']),
+            camera_ego_poses_carla=np.asarray(metadata['camera_ego_poses_carla']),
+            ego_world_pose_carla=ego_to_world, vehicle_boxes_ego_carla=np.asarray(boxes).reshape(-1, 4, 8),
+            npc_vehicle_boxes_ego_carla=npc_boxes, static_vehicle_boxes_world_carla=static_world_boxes,
+            static_vehicle_boxes_ego_carla=static_ego_boxes,
+            rgb_frame_ids=np.asarray(metadata['rgb_frame_ids'], np.int64), snapshot_frame=np.array(frame, np.int64),
+            rig_configuration=np.asarray(rig, np.float64), teacher_semantic_ids=teacher['semantic'],
+            camera_semantic_ids=np.asarray(camera_semantic, np.uint8), camera_depth_m=np.asarray(camera_depth, np.float32),
+            semantic_frame_ids=np.full(len(cameras), frame, np.int64), depth_frame_ids=np.full(len(cameras), frame, np.int64),
+            teacher_depth_m=teacher['depth_m'], teacher_intrinsics=teacher['intrinsics'],
+            teacher_sensor_to_world=teacher['sensor_to_world'], teacher_frame=np.array(frame, np.int64),
+            teacher_negative_valid=teacher['lane_negative_valid'],
+            teacher_rgb=teacher['rgb'], metadata=metadata)
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        cleanup_started = monotonic()
+        failures = []
+        cleanup_deadline = cleanup_started + plan['timeout']
+        state_observations, freeze_observations = [], []
+        # State setters are asynchronous; another frozen tick can confirm a late command.
+        if lights_modified:
+            try:
+                _restore_dataset_light_states(world, saved_lights, cleanup_deadline, state_observations)
+            except Exception as error:
+                failures.append('Signal colors: ' + repr(error))
+            try:
+                lights[0].freeze(saved_lights[0][2])
+            except Exception as error:
+                failures.append('Signal freeze flags: ' + repr(error))
+        report = sim._cleanup_normal_context(context, primary_error is None, primary_error, plan['timeout'])
+        failures.extend(report['cleanup_errors'])
+        # After asynchronous settings return, observe fresh snapshots without advancing ticks.
+        if lights_modified:
+            try:
+                _confirm_dataset_light_freeze_flags(world, saved_lights, cleanup_deadline, freeze_observations)
+            except Exception as error:
+                failures.append('Signal freeze confirmation: ' + repr(error))
+        report['signal_state_restoration'] = state_observations
+        report['signal_freeze_restoration'] = freeze_observations
+        report['cleanup_errors'] = failures
+        report['elapsed_signal_phase_restored'] = False
+        if cleanup_record is not None:
+            cleanup_record.update(report)
+        if result is not None:
+            result['metadata']['cleanup'] = report
+            result['metadata']['timing_seconds'] = dict(scene_and_sensors=setup_done-started,
+                synchronized_capture=capture_done-setup_done, labels=cleanup_started-capture_done,
+                cleanup=monotonic()-cleanup_started)
+        if failures:
+            raise RuntimeError('Dataset cleanup failed: ' + '; '.join(failures)) from primary_error
+    return result
+
+
 def main():
     """Validate locally or collect one bounded pilot from the supplied plan."""
     parser = argparse.ArgumentParser(description=__doc__)

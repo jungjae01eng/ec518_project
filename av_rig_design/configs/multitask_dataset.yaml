@@ -1,0 +1,62 @@
+# EC518 research data, separate from vehicle-only DISeR reproduction data.
+schema_version: 1
+scope: ec518_multitask_dataset
+# Include parked map vehicles as well as spawned traffic; ego is excluded.
+vehicle_label_scope: npc_and_static_vehicle_components_excluding_ego
+static_vehicle_classes: [Car, Truck, Bus, Train, Motorcycle, Bicycle]
+lane_quality:
+  min_negative_cells: 2000
+  min_valid_cells: 4000
+  min_qualifying_tiles: 4
+  min_negatives_per_tile: 100
+splits:
+  train: {map_name: Town03_Opt, target_samples: 25000}
+  val: {map_name: Town05_Opt, target_samples: 1500}
+  test: {map_name: Town04_Opt, target_samples: 1500}
+rig_seed: 2022
+scene_seed: 42
+scene_seed_stride: 1000000
+phase_seed: 2023
+camera:
+  width: 400
+  height: 224
+  max_cameras: 6
+  count_distribution: conditioned_binomial_6_half
+  bounds:
+    x: [-2.090605, 2.090605]
+    y: [-0.997059, 0.997059]
+    z: [1.385296, 1.885296]
+    pitch: [-20.0, 20.0]
+    yaw: [-180.0, 180.0]
+    fov: [50.0, 120.0]
+bev:
+  height: 200
+  width: 200
+  h_meters: 100.0
+  w_meters: 100.0
+  offset: 0.0
+# These independent annotation sensors are never perception-model inputs.
+paint_teacher:
+  width: 2048
+  height: 2048
+  height_m: 60.0
+  fov: 90.0
+  depth_convention: optical_z
+  max_ground_error_m: 0.15
+scene:
+  unique_signal_fraction: 0.9
+  npc_count: [15, 15]
+  npc_radius_m: 50.0
+  spawn_clearance_m: 0.3
+  approach_distance_m: [10.0, 40.0]
+  max_signal_distance_m: 40.0
+  static_actors: true
+  weather_distribution: released_15_categorical
+host: 127.0.0.1
+port: 2040
+timeout: 30.0
+warmup_frames: 5
+fixed_delta_seconds: 0.05
+manifest_every: 25
+min_free_disk_gib: 20
+preview_every: 1000

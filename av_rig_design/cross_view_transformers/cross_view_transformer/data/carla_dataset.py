@@ -516,6 +516,78 @@ class CarlaBEV2(CarlaBEV):
             )
         return data
 
+class CarlaManifestDataset(torch.utils.data.Dataset):
+    """Load one synchronized rig; optional task labels never become image inputs."""
+
+    def __init__(self, dataroot, load_multitask_targets=False):
+        self.root = Path(dataroot)
+        manifest = json.loads((self.root / 'manifest.json').read_text())
+        version = manifest.get('format_version')
+        if version not in (1, 2) or (version == 2 and manifest.get('task') != 'ec518_multitask'):
+            raise ValueError('Unsupported CARLA manifest format')
+        if manifest.get('status') not in ('collecting', 'complete'):
+            raise ValueError('CARLA manifest does not contain admitted samples')
+        self.status = manifest['status']
+        self.task = manifest.get('task')
+        self.split = manifest.get('split')
+        self.samples = manifest['samples']
+        sample_ids = [sample['sample_id'] for sample in self.samples]
+        if not sample_ids or len(set(sample_ids)) != len(sample_ids):
+            raise ValueError('CARLA manifest needs nonempty, unique sample IDs')
+        self.load_multitask_targets = load_multitask_targets
+        self.view = get_view_matrix(h=200, w=200, h_meters=100, w_meters=100, offset=0.0)
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, index):
+        record = self.samples[index]
+        with np.load(self.root / record['path'], allow_pickle=False) as saved:
+            image, intrinsics, extrinsics = saved['image'], saved['intrinsics'], saved['extrinsics']
+            bev = saved['bev']
+            if self.load_multitask_targets:
+                lane, valid = saved['lane_bev'], saved['lane_valid']
+                signal_state, eligible = saved['signal_state'], saved['signal_eligible']
+
+        # Reject a malformed view/calibration contract before constructing model tensors.
+        count = record['camera_count']
+        if not 1 <= count <= 6 or image.shape != (count, 3, 224, 400):
+            raise ValueError(f"Invalid camera count/image shape in {record['sample_id']}")
+        if intrinsics.shape != (count, 3, 3) or extrinsics.shape != (count, 4, 4):
+            raise ValueError(f"Invalid calibration shape in {record['sample_id']}")
+        if (image.dtype != np.uint8 or bev.dtype != np.uint8 or bev.shape != (1, 200, 200)
+                or not np.isin(bev, [0, 1]).all()):
+            raise ValueError('Expected uint8 RGB and a binary 1x200x200 vehicle mask')
+        if not np.isfinite(intrinsics).all() or not np.isfinite(extrinsics).all():
+            raise ValueError('Calibration must be finite')
+        if (np.any(np.abs(np.linalg.det(intrinsics)) < 1e-8)
+                or np.any(np.abs(np.linalg.det(extrinsics)) < 1e-8)):
+            raise ValueError('Calibration must be invertible')
+
+        # CVT applies mean/std normalization internally; scale RGB exactly once here.
+        sample = Sample(
+            image=torch.from_numpy(image.astype(np.float32) / 255.0),
+            intrinsics=torch.from_numpy(intrinsics.astype(np.float32)),
+            extrinsics=torch.from_numpy(extrinsics.astype(np.float32)),
+            bev=torch.from_numpy(bev.astype(np.float32)),
+            view=torch.from_numpy(self.view.copy()))
+        if self.load_multitask_targets:
+            if (lane.shape != bev.shape or lane.dtype != np.uint8 or valid.shape != bev.shape or valid.dtype != bool
+                    or not np.isin(lane, [0, 1]).all() or np.any(lane[~valid])):
+                raise ValueError('Invalid lane mask or unknown-cell mask')
+            if (signal_state.size != 1 or eligible.size != 1 or signal_state.dtype != np.int64
+                    or eligible.dtype != bool):
+                raise ValueError('Signal state/eligibility must each contain one typed value')
+            state, is_eligible = int(signal_state.item()), bool(eligible.item())
+            if not (state in (0, 1, 2) if is_eligible else state == -1):
+                raise ValueError('Signal state and eligibility disagree')
+            # Scalar signal tensors collate to [batch], as required by cross entropy.
+            sample.update(vehicle_bev=sample['bev'], lane_bev=torch.from_numpy(lane.astype(np.float32)),
+                          lane_valid=torch.from_numpy(valid), signal_state=torch.tensor(state, dtype=torch.long),
+                          signal_eligible=torch.tensor(is_eligible, dtype=torch.bool))
+        return sample
+
+
 class VizData(NuscData):
     def __init__(self, *args, **kwargs):
         super(VizData, self).__init__(*args, **kwargs)
@@ -549,7 +621,10 @@ def worker_rnd_init(x):
     np.random.seed(13 + x)
 
 
-def compile_data(dataroot, data_aug_conf, grid_conf, parser_name, pitch_adjust=0, limit=None, noadjust=False, multi=False, random_angle=False):
+def compile_data(dataroot, data_aug_conf, grid_conf, parser_name, pitch_adjust=0, limit=None, noadjust=False, multi=False, random_angle=False,
+                 load_multitask_targets=False):
+    if (Path(dataroot) / 'manifest.json').is_file():
+        return CarlaManifestDataset(dataroot, load_multitask_targets=load_multitask_targets)
     data = None
     if multi:
         datasets = []

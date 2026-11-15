@@ -1,0 +1,53 @@
+# @package _global_
+# Vehicle-only Stage 1 on the new three-task records; Stage 2 is a separate run.
+defaults:
+  - override /model: cvt
+  - override /data: nuscenes_vehicle
+  - override /loss: default_loss
+
+visualization: null
+
+experiment:
+  project: ec518_stage1_vehicle
+  logger: tensorboard
+  save_dir: ${oc.env:EC518_TRAIN_OUT}
+  checkpoint_path: ${experiment.save_dir}/${experiment.uuid}/checkpoints
+  seed: 2022
+
+# Retain the released vehicle experiment's output layout and BEV-only focal loss.
+model:
+  outputs:
+    bev: [0, 1]
+    center: [1, 2]
+
+data:
+  dataset: carla_manifest
+  dataset_dir: ${oc.env:EC518_DATA_ROOT}/train
+  val_dir: ${oc.env:EC518_DATA_ROOT}/val
+  test_dir: ${oc.env:EC518_DATA_ROOT}/test
+  labels_dir: ${data.dataset_dir}
+  load_multitask_targets: false
+  expected_task: ec518_multitask
+  require_complete: true
+  expected_train_samples: 25000
+  expected_val_samples: 1500
+  expected_test_samples: 1500
+  image:
+    h: 224
+    w: 400
+
+loader:
+  batch_size: 1
+  num_workers: 4
+
+# Provisional only: choose the final budget after the zero-IoU diagnosis and benchmark.
+# At batch size one, update both limits together: max_steps = 25,000 * max_epochs.
+trainer:
+  max_epochs: 1
+  max_steps: 25000
+  gpus: 1
+  precision: 32
+
+# A bounded smoke run must retain its declared full scheduler horizon explicitly.
+scheduler:
+  total_steps: ${trainer.max_steps}

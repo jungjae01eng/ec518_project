@@ -80,3 +80,49 @@ class IoUMetric(BaseIoUMetric):
         '''
 
         return super().update(pred, label)
+
+
+class MaskedLaneIoU(BaseIoUMetric):
+    """Reuse native IoU, counting only cells with known lane-marking supervision."""
+
+    def __init__(self):
+        # CPU state permits construction without allocating a GPU; updates follow prediction placement.
+        Metric.__init__(self, dist_sync_on_step=False, compute_on_step=False)
+        self.dev = torch.device('cpu')
+        self.add_state('thresholds', default=torch.tensor([.4, .5]), dist_reduce_fx='mean')
+        for name in ('tp', 'fp', 'fn'):
+            self.add_state(name, default=torch.zeros(2), dist_reduce_fx='sum')
+        self.add_state('known_cells', default=torch.tensor(0, dtype=torch.long), dist_reduce_fx='sum')
+
+    def update(self, pred, batch):
+        self.dev = pred['lane'].device
+        valid = batch['lane_valid'].bool()
+        self.known_cells = self.known_cells.to(self.dev) + valid.sum()
+        return super().update(pred['lane'][valid], batch['lane_bev'][valid])
+
+    def compute(self):
+        # No known cells is undefined; a known empty union keeps native IoU=0 semantics.
+        scores = super().compute()
+        if not self.known_cells:
+            scores = {key: float('nan') for key in scores}
+        return dict(scores, known_cells=float(self.known_cells))
+
+
+class EligibleSignalAccuracy(Metric):
+    """Aggregate correct/eligible cases; camera visibility never changes eligibility."""
+
+    def __init__(self):
+        super().__init__(dist_sync_on_step=False, compute_on_step=False)
+        self.add_state('correct', default=torch.tensor(0, dtype=torch.long), dist_reduce_fx='sum')
+        self.add_state('eligible_cases', default=torch.tensor(0, dtype=torch.long), dist_reduce_fx='sum')
+
+    def update(self, pred, batch):
+        eligible = batch['signal_eligible'].bool()
+        correct = pred['signal'].argmax(1) == batch['signal_state']
+        self.correct += (correct & eligible).sum()
+        self.eligible_cases += eligible.sum()
+
+    def compute(self):
+        accuracy = (self.correct.float()/self.eligible_cases if self.eligible_cases
+                    else self.correct.float()*float('nan'))
+        return dict(accuracy=accuracy, eligible_cases=self.eligible_cases.float())

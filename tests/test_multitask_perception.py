@@ -3,12 +3,17 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
+import tempfile
+import os
 
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
 import yaml
+from omegaconf import OmegaConf
+from hydra import compose, initialize_config_dir
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'av_rig_design'))
 from multitask_perception import (
@@ -16,16 +21,21 @@ from multitask_perception import (
     multitask_loss,
     supervised_update,
     validate_training_case,
+    build_multitask_from_stage1,
+    MultiTaskLoss,
 )
+from cross_view_transformer.metrics import MaskedLaneIoU, EligibleSignalAccuracy
+from cross_view_transformer.common import setup_model_module
+from cross_view_transformer.losses import MultipleLoss, BinarySegmentationLoss
 
 
-def camera_inputs(batch_size=1):
+def camera_inputs(batch_size=1, cameras=1):
     """Use the real image/calibration shapes without any simulator metadata."""
     intrinsics = torch.tensor([[200., 0., 200.], [0., 200., 112.], [0., 0., 1.]])
     return dict(
-        image=torch.full((batch_size, 1, 3, 224, 400), .25),
-        intrinsics=intrinsics[None, None].repeat(batch_size, 1, 1, 1),
-        extrinsics=torch.eye(4)[None, None].repeat(batch_size, 1, 1, 1),
+        image=torch.full((batch_size, cameras, 3, 224, 400), .25),
+        intrinsics=intrinsics[None, None].repeat(batch_size, cameras, 1, 1),
+        extrinsics=torch.eye(4)[None, None].repeat(batch_size, cameras, 1, 1),
     )
 
 
@@ -49,7 +59,8 @@ class TinyEncoder(nn.Module):
 
     def forward(self, batch, return_image_features=False):
         features = self.backbone(batch['image'].flatten(0, 1))
-        bev_features = features[:, :8]
+        batch_size, cameras = batch['image'].shape[:2]
+        bev_features = features[:, :8].reshape(batch_size, cameras, 8, *features.shape[-2:]).mean(1)
         if return_image_features:
             return bev_features, [features]
         return bev_features
@@ -159,7 +170,138 @@ class MultitaskPerceptionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             model(dict(inputs, image=inputs['image'][..., :223, :]))
         with self.assertRaises(ValueError):
-            model(dict(inputs, image=inputs['image'].repeat(1, 2, 1, 1, 1)))
+            model(camera_inputs(cameras=0))
+        with self.assertRaises(ValueError):
+            model(camera_inputs(cameras=7))
+
+    def test_signal_one_view_parity_and_multiview_permutation_and_gradients(self):
+        model = MultiTaskPerception(TinyCVT()).eval()
+        inputs = camera_inputs()
+        with torch.no_grad():
+            _, features = model.cvt.encoder(inputs, return_image_features=True)
+            previous_signal = model.signal_head(features[0])
+            self.assertTrue(torch.equal(model(inputs)['signal'], previous_signal))
+        for count in (2, 6):
+            inputs = camera_inputs(cameras=count)
+            inputs['image'] *= torch.linspace(.5, 1.5, count)[None, :, None, None, None]
+            inputs['image'].requires_grad_()
+            outputs = model(inputs)
+            self.assertEqual(tuple(outputs['signal'].shape), (1, 3))
+            self.assertEqual(tuple(outputs['lane'].shape), (1, 1, 200, 200))
+            reverse = torch.arange(count-1, -1, -1)
+            reordered = model({key: value[:, reverse] for key, value in inputs.items()})
+            for key in outputs:
+                self.assertTrue(torch.allclose(outputs[key], reordered[key], atol=1e-6))
+            loss = outputs['signal'].square().mean() + outputs['lane'].mean() + outputs['bev'].mean()
+            image_gradient, = torch.autograd.grad(loss, inputs['image'])
+            self.assertTrue(torch.isfinite(image_gradient).all())
+            self.assertTrue((image_gradient.flatten(2).abs().sum(2) > 0).all())
+        with self.assertRaises(ValueError):
+            model(dict(camera_inputs(cameras=2), intrinsics=camera_inputs()['intrinsics']))
+
+    def test_native_multitask_loss_reports_the_actual_masked_task_means(self):
+        predictions = dict(bev=torch.zeros(2, 1, 2, 2), lane=torch.zeros(2, 1, 2, 2),
+                           signal=torch.tensor([[.2, .4, .8], [.1, .5, .3]]))
+        targets = small_targets()
+        total, per_sample = multitask_loss(predictions, targets)
+        actual, terms = MultiTaskLoss()(predictions, targets)
+        self.assertTrue(torch.equal(actual, total))
+        self.assertTrue(torch.equal(terms['vehicle'], per_sample['vehicle'].mean()))
+        self.assertTrue(torch.equal(terms['lane'], per_sample['lane'][0]))
+        self.assertTrue(torch.equal(terms['signal'], per_sample['signal'][0]))
+        self.assertTrue(torch.allclose(actual, sum(terms.values())))
+
+    def test_native_loss_factory_preserves_vehicle_and_multitask_training_interfaces(self):
+        cfg = OmegaConf.create(dict(model={}, optimizer=dict(lr=.001), scheduler=None,
+            experiment=dict(log_image_interval=1),
+            metrics=dict(signal={'_target_': 'cross_view_transformer.metrics.EligibleSignalAccuracy'}),
+            loss=dict(focal_weight=1.0, focal={'_target_': 'cross_view_transformer.losses.BinarySegmentationLoss'})))
+        batch = dict(camera_inputs(2), **small_targets())
+        batch['bev'] = batch['vehicle_bev']
+        with mock.patch('cross_view_transformer.common.setup_network', side_effect=lambda config: TinyPM()):
+            vehicle = setup_model_module(cfg)
+            self.assertIsInstance(vehicle.loss_func, MultipleLoss)
+            prediction = vehicle(batch)
+            loss, _ = vehicle.loss_func(prediction, batch)
+            self.assertTrue(torch.equal(loss, BinarySegmentationLoss()(prediction, batch)))
+            cfg.loss = {'_target_': 'multitask_perception.MultiTaskLoss'}
+            multitask = setup_model_module(cfg)
+            self.assertIsInstance(multitask.loss_func, MultiTaskLoss)
+            loss, terms = multitask.loss_func(multitask(batch), batch)
+            self.assertTrue(torch.allclose(loss, sum(terms.values())))
+
+    def test_stage_configs_share_records_and_keep_the_initializer_explicit(self):
+        config_dir = Path(__file__).resolve().parents[1] / 'av_rig_design/cross_view_transformers/config'
+        environment = dict(EC518_DATA_ROOT='/tmp/config-test-only-data', EC518_TRAIN_OUT='/tmp/config-test-only-stage1',
+                           EC518_STAGE2_OUT='/tmp/config-test-only-stage2', EC518_STAGE1_CHECKPOINT='/tmp/not-a-usable-checkpoint')
+        with mock.patch.dict(os.environ, environment), initialize_config_dir(config_dir=str(config_dir)):
+            stage1 = compose(config_name='config', overrides=['+experiment=cvt_ec518_stage1'])
+            stage2 = compose(config_name='config', overrides=['+experiment=cvt_ec518_stage2'])
+            self.assertEqual(set(stage2.model), {'_target_', 'checkpoint_path'})
+            self.assertEqual(set(stage2.loss), {'_target_'})
+            self.assertEqual(set(stage2.metrics), {'vehicle_iou', 'lane_iou', 'signal'})
+            self.assertFalse(stage1.data.load_multitask_targets)
+            self.assertTrue(stage2.data.load_multitask_targets)
+            for key in ('dataset_dir', 'val_dir', 'test_dir'):
+                self.assertEqual(stage1.data[key], stage2.data[key])
+            self.assertEqual(stage2.data.expected_train_samples, 25000)
+            self.assertEqual(stage2.data.expected_val_samples, 1500)
+            self.assertEqual(stage2.data.expected_test_samples, 1500)
+            self.assertEqual(stage2.scheduler.total_steps, stage2.trainer.max_steps)
+            self.assertNotEqual(stage1.experiment.save_dir, stage2.experiment.save_dir)
+
+    def test_stage1_factory_validates_saved_geometry_without_constructing_real_cvt(self):
+        encoder = dict(backbone=dict(image_height=224, image_width=400),
+                       cross_view=dict(image_height=224, image_width=400),
+                       bev_embedding=dict(bev_height=200, bev_width=200, h_meters=100., w_meters=100., offset=0.))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'structural-test-only.ckpt'
+            torch.save(dict(hyper_parameters=dict(model=dict(encoder=encoder))), path)
+            with mock.patch('multitask_perception.load_backbone', return_value=TinyCVT()) as load:
+                self.assertIsInstance(build_multitask_from_stage1(path), MultiTaskPerception)
+                load.assert_called_once_with(str(path))
+            encoder['backbone']['image_width'] = 480
+            torch.save(dict(hyper_parameters=dict(model=dict(encoder=encoder))), path)
+            with mock.patch('multitask_perception.load_backbone') as load:
+                with self.assertRaises(ValueError):
+                    build_multitask_from_stage1(path)
+                load.assert_not_called()
+        with self.assertRaises(ValueError):
+            build_multitask_from_stage1(None)
+
+    def test_lane_and_signal_metrics_aggregate_valid_counts(self):
+        lane = MaskedLaneIoU()
+        prediction = dict(lane=torch.tensor([[[[10., -10.], [10., 10.]]]]))
+        batch = dict(lane_bev=torch.tensor([[[[1., 0.], [0., 0.]]]]),
+                     lane_valid=torch.tensor([[[[True, True], [False, False]]]]))
+        lane.update(prediction, batch)
+        self.assertAlmostEqual(lane.compute()['@0.40'], 1., places=6)
+        self.assertEqual(lane.compute()['known_cells'], 2.)
+        lane.update(dict(lane=-prediction['lane']), batch)
+        self.assertAlmostEqual(lane.compute()['@0.40'], 1/3, places=6)
+        self.assertEqual(lane.compute()['known_cells'], 4.)
+        lane.reset()
+        lane.update(prediction, dict(batch, lane_valid=torch.zeros_like(batch['lane_valid'])))
+        self.assertTrue(np.isnan(lane.compute()['@0.40']))
+        self.assertEqual(lane.compute()['known_cells'], 0.)
+        lane.reset()
+        lane.update(dict(lane=torch.full_like(prediction['lane'], -10.)),
+                    dict(batch, lane_bev=torch.zeros_like(batch['lane_bev'])))
+        self.assertEqual(lane.compute()['@0.40'], 0.)
+
+        signal = EligibleSignalAccuracy()
+        signal.update(dict(signal=torch.tensor([[0., 0., 4.], [4., 0., 0.]])),
+                      dict(signal_state=torch.tensor([2, -1]), signal_eligible=torch.tensor([True, False]),
+                           signal_visible=torch.tensor([False, False])))
+        signal.update(dict(signal=torch.tensor([[0., 4., 0.], [4., 0., 0.]])),
+                      dict(signal_state=torch.tensor([1, 2]), signal_eligible=torch.tensor([True, True])))
+        self.assertAlmostEqual(float(signal.compute()['accuracy']), 2/3, places=6)
+        self.assertEqual(int(signal.compute()['eligible_cases']), 3)
+        signal.reset()
+        signal.update(dict(signal=torch.tensor([[0., 0., 0.]])),
+                      dict(signal_state=torch.tensor([-1]), signal_eligible=torch.tensor([False])))
+        self.assertTrue(torch.isnan(signal.compute()['accuracy']))
+        self.assertEqual(int(signal.compute()['eligible_cases']), 0)
 
     def test_training_admission_rejects_reserved_intersections_and_diagnostic_cases(self):
         project = Path(__file__).resolve().parents[1]

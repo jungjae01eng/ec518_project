@@ -18,3 +18,10 @@ __pycache__/
 .codex/
 AGENTS.md
 PROJECT_STATE.md
+
+# Raw and prepared dataset payloads remain local.
+/datasets/
+
+# Dataset cards are source documentation, not payloads.
+!docs/datasets/
+!docs/datasets/*.md

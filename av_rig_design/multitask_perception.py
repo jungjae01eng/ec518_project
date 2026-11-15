@@ -1,7 +1,4 @@
-"""Shared-feature PM and one training-only update on the reviewed CARLA pilot.
-
-The signal head uses the whole image and is specific to one 224x400 camera.
-"""
+"""Shared-feature PM for 1–6 calibrated cameras and the original one-update pilot."""
 
 import argparse
 import hashlib
@@ -22,6 +19,7 @@ import numpy as np
 import torch
 from torch import nn
 import torch.nn.functional as F
+from omegaconf import OmegaConf
 
 from cross_view_transformer.common import load_backbone
 from cross_view_transformer.losses import SigmoidFocalLoss
@@ -45,16 +43,50 @@ class MultiTaskPerception(nn.Module):
     def forward(self, batch):
         if set(batch) != {'image', 'intrinsics', 'extrinsics'}:
             raise ValueError('PM inputs must contain RGB and calibration only')
-        if batch['image'].ndim != 5 or batch['image'].shape[1:] != (1, 3, 224, 400):
-            raise ValueError('This PM slice requires one 224x400 camera per sample')
+        image = batch['image']
+        if image.ndim != 5 or image.shape[2:] != (3, 224, 400) or not 1 <= image.shape[1] <= 6:
+            raise ValueError('PM requires 1–6 actual 224x400 camera views per sample')
+        batch_size, cameras = image.shape[:2]
+        if (batch['intrinsics'].shape != (batch_size, cameras, 3, 3)
+                or batch['extrinsics'].shape != (batch_size, cameras, 4, 4)):
+            raise ValueError('RGB and calibration must have the same ordered camera views')
         # One RGB extraction feeds both calibrated BEV prediction and signal state.
         bev_features, image_features = self.cvt.encoder(batch, return_image_features=True)
         decoded = self.cvt.decoder(bev_features)
         logits = self.cvt.to_logits(decoded)
         predictions = {key: logits[:, start:stop] for key, (start, stop) in self.cvt.outputs.items()}
         predictions['lane'] = self.lane_head(decoded)
-        predictions['signal'] = self.signal_head(image_features[0])
+        # Apply the existing spatial head to each view; the one-view result stays identical.
+        signal_logits = self.signal_head(image_features[0]).reshape(batch_size, cameras, 3)
+        predictions['signal'] = signal_logits.mean(1)
         return predictions
+
+
+def build_multitask_from_stage1(checkpoint_path):
+    """Load compatible vehicle weights and initialize new heads, without optimizer state.
+
+    The caller must first establish Stage 1 usefulness. Keep this source checkpoint
+    available when resuming Stage 2: native model construction uses it again.
+    """
+    if not checkpoint_path:
+        raise ValueError('An explicit, verified Stage 1 checkpoint is required')
+    path = Path(checkpoint_path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    saved = torch.load(path, map_location='cpu')
+    cfg = OmegaConf.create(saved['hyper_parameters'])
+    try:
+        encoder = cfg.model.encoder
+        dimensions = [(encoder[name].image_height, encoder[name].image_width)
+                      for name in ('backbone', 'cross_view')]
+        bev = encoder.bev_embedding
+        grid = (bev.bev_height, bev.bev_width, bev.h_meters, bev.w_meters, bev.offset)
+    except (AttributeError, KeyError, TypeError) as error:
+        raise ValueError('Stage 1 checkpoint must describe the original CVT architecture') from error
+    if dimensions != [(224, 400), (224, 400)] or grid != (200, 200, 100, 100, 0):
+        raise ValueError('Stage 1 checkpoint must use 224x400 images and the original 200x200 BEV grid')
+    # Native loading remains strict; saved optimization state is deliberately not restored here.
+    return MultiTaskPerception(load_backbone(str(path)))
 
 
 def multitask_loss(predictions, targets):
@@ -85,6 +117,19 @@ def multitask_loss(predictions, targets):
     total = (vehicle_losses.mean() + lane_losses.sum() / (valid_lane_counts > 0).sum().clamp_min(1)
              + signal_losses.sum() / signal_eligible.sum().clamp_min(1))
     return total, dict(vehicle=vehicle_losses, lane=lane_losses, signal=signal_losses)
+
+
+class MultiTaskLoss(nn.Module):
+    """Expose the existing three-task loss through native CVT training's loss interface."""
+
+    def forward(self, predictions, batch):
+        total, losses = multitask_loss(predictions, batch)
+        # Use the same supervised-sample denominators as the original total, not batch means.
+        lane_samples = batch['lane_valid'].flatten(1).any(1).sum().clamp_min(1)
+        signal_samples = batch['signal_eligible'].bool().sum().clamp_min(1)
+        details = dict(vehicle=losses['vehicle'].mean(), lane=losses['lane'].sum()/lane_samples,
+                       signal=losses['signal'].sum()/signal_samples)
+        return total, details
 
 
 def supervised_update(model, inputs, targets, optimizer, scheduler=None):

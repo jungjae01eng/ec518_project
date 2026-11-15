@@ -40,7 +40,8 @@ def setup_model_module(cfg: DictConfig) -> ModelModule:
     from .losses import MultipleLoss
 
     backbone = setup_network(cfg)
-    loss_func = MultipleLoss(instantiate(cfg.loss))
+    # Research losses can already return (total, named terms); legacy loss dictionaries still compose normally.
+    loss_func = instantiate(cfg.loss) if '_target_' in cfg.loss else MultipleLoss(instantiate(cfg.loss))
     metrics = MetricCollection({k: v for k, v in instantiate(cfg.metrics).items()})
 
     model_module = ModelModule(backbone, loss_func, metrics,
