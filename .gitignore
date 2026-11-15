@@ -1,0 +1,27 @@
+# Local runtimes, simulator assets, and downloaded model weights.
+.venv/
+.tools/
+.cache/
+assets/carla/
+assets/checkpoints/*.ckpt
+assets/checkpoints/*.pth
+
+# Generated experiment artifacts stay outside source control.
+outputs/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.DS_Store
+
+# Private local agent configuration, instructions, and project memory.
+.codex/
+AGENTS.md
+PROJECT_STATE.md
+
+# Raw and prepared dataset payloads remain local.
+/datasets/
+
+# Dataset cards are source documentation, not payloads.
+!docs/datasets/
+!docs/datasets/*.md

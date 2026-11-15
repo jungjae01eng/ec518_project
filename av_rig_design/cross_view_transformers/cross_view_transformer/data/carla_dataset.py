@@ -516,6 +516,110 @@ class CarlaBEV2(CarlaBEV):
             )
         return data
 
+
+def vehicle_boxes_to_bev(boxes):
+    """Rasterize CARLA ego-frame vehicle corners on CVT's original 100 m grid."""
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    boxes = np.asarray(boxes)
+    if boxes.size == 0:
+        return mask[None]
+    if boxes.ndim != 3 or boxes.shape[1:] != (4, 8) or not np.isfinite(boxes).all():
+        raise ValueError('Expected finite vehicle corners with shape [vehicles, 4, 8]')
+
+    # CARLA y points right. CVT uses ego y-left and maps forward to decreasing image rows.
+    view = get_view_matrix(h=200, w=200, h_meters=100, w_meters=100, offset=0.0)
+    for box in boxes:
+        bottom = box[:2, :4].T.copy()
+        bottom[:, 1] *= -1
+        pixels = (view @ np.column_stack([bottom, np.ones(4)]).T).T[:, :2]
+        cv2.fillPoly(mask, [np.rint(pixels).astype(np.int32)], 1)
+    return mask[None]
+
+
+def load_carla_manifest(path):
+    """Read the shared manifest contract used by collection, verification and CVT."""
+    manifest = json.loads(Path(path).read_text())
+    if manifest.get('format_version') != 1:
+        raise ValueError('Unsupported CARLA manifest format')
+    if manifest.get('status') not in ('collecting', 'complete'):
+        raise ValueError('CARLA manifest does not contain admitted samples')
+    split = manifest.get('split')
+    if split not in ('train', 'val'):
+        raise ValueError('CARLA manifest split must be train or val')
+    samples = manifest['samples']
+    target = manifest['target_samples']
+    if not isinstance(target, int) or target <= 0 or len(samples) > target:
+        raise ValueError('Invalid CARLA manifest target_samples')
+    if manifest['status'] == 'complete' and len(samples) != target:
+        raise ValueError('Complete CARLA manifest does not match target_samples')
+
+    # Subsets may have gaps in their indices and relative paths into the parent dataset.
+    identities, paths = set(), set()
+    for row in samples:
+        index = row['index']
+        sample_id = row['sample_id']
+        sample_path = Path(row['path'])
+        if (not isinstance(index, int) or index < 0
+                or sample_id != f'{split}-{index:07d}' or row['split'] != split
+                or sample_path.is_absolute() or sample_path.name != f'{sample_id}.npz'
+                or row['camera_count'] not in range(1, 7)):
+            raise ValueError(f'Inconsistent CARLA manifest entry: {sample_id}')
+        if sample_id in identities or sample_path in paths:
+            raise ValueError('Duplicate CARLA manifest sample ID or path')
+        identities.add(sample_id)
+        paths.add(sample_path)
+    return manifest
+
+
+class CarlaManifestDataset(torch.utils.data.Dataset):
+    """Load synchronized variable-camera samples saved by the CARLA collector."""
+
+    def __init__(self, dataroot):
+        self.root = Path(dataroot)
+        manifest = load_carla_manifest(self.root / 'manifest.json')
+        self.status = manifest['status']
+        self.split = manifest['split']
+        self.samples = manifest['samples']
+        if not self.samples:
+            raise ValueError('CARLA manifest needs at least one sample')
+        self.view = get_view_matrix(h=200, w=200, h_meters=100, w_meters=100, offset=0.0)
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, index):
+        record = self.samples[index]
+        # Calibration and labels come from the same saved capture; metadata stays outside the model.
+        with np.load(self.root / record['path'], allow_pickle=False) as saved:
+            image = saved['image']
+            intrinsics = saved['intrinsics']
+            extrinsics = saved['extrinsics']
+            bev = saved['bev']
+        count = record['camera_count']
+        if not 1 <= count <= 6 or image.shape != (count, 3, 224, 400):
+            raise ValueError(f"Invalid camera count/image shape in {record['sample_id']}")
+        if intrinsics.shape != (count, 3, 3) or extrinsics.shape != (count, 4, 4):
+            raise ValueError(f"Invalid calibration shape in {record['sample_id']}")
+        if image.dtype != np.uint8 or bev.shape != (1, 200, 200):
+            raise ValueError('Expected uint8 RGB and a 1x200x200 vehicle mask')
+        if not np.isin(bev, [0, 1]).all():
+            raise ValueError('Vehicle mask must be binary')
+        if not np.isfinite(intrinsics).all() or not np.isfinite(extrinsics).all():
+            raise ValueError('Calibration must be finite')
+        if (np.any(np.abs(np.linalg.det(intrinsics)) < 1e-8)
+                or np.any(np.abs(np.linalg.det(extrinsics)) < 1e-8)):
+            raise ValueError('Calibration must be invertible')
+
+        # CVT normalizes RGB internally; convert uint8 to [0, 1] exactly once here.
+        return Sample(
+            image=torch.from_numpy(image.astype(np.float32) / 255.0),
+            intrinsics=torch.from_numpy(intrinsics.astype(np.float32)),
+            extrinsics=torch.from_numpy(extrinsics.astype(np.float32)),
+            bev=torch.from_numpy(bev.astype(np.float32)),
+            view=torch.from_numpy(self.view.copy()),
+        )
+
+
 class VizData(NuscData):
     def __init__(self, *args, **kwargs):
         super(VizData, self).__init__(*args, **kwargs)
@@ -550,6 +654,8 @@ def worker_rnd_init(x):
 
 
 def compile_data(dataroot, data_aug_conf, grid_conf, parser_name, pitch_adjust=0, limit=None, noadjust=False, multi=False, random_angle=False):
+    if (Path(dataroot) / 'manifest.json').is_file():
+        return CarlaManifestDataset(dataroot)
     data = None
     if multi:
         datasets = []

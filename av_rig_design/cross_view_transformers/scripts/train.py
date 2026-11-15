@@ -4,45 +4,49 @@ from pathlib import Path
 import logging
 import pytorch_lightning as pl
 import hydra
+import torch
 
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
-from cross_view_transformer.common import setup_config, setup_experiment, load_backbone
-from cross_view_transformer.callbacks.gitdiff_callback import GitDiffCallback
+from cross_view_transformer.common import setup_config, setup_experiment
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
 
 os.environ["WANDB_MODE"]="offline"
 
 log = logging.getLogger(__name__)
 
-CONFIG_PATH = Path.cwd() / 'config'
+CONFIG_PATH = str(Path(__file__).resolve().parents[1] / 'config')
 CONFIG_NAME = 'config.yaml'
 
 def force_cudnn_initialization():
-    import torch
     s = 32
     dev = torch.device('cuda')
     torch.nn.functional.conv2d(torch.zeros(s, s, s, s, device=dev), torch.zeros(s, s, s, s, device=dev))
 
 
 def maybe_resume_training(experiment):
-    save_dir = Path(experiment.save_dir).resolve()
-    checkpoints = list(save_dir.glob(f'**/{experiment.uuid}/checkpoints/*.ckpt'))
-
-    log.info(f'Searching {save_dir}.')
+    """Resume the furthest training state from this run's checkpoint directory."""
+    directory = Path(experiment.checkpoint_path).resolve()
+    checkpoints = list(directory.glob('*.ckpt'))
+    log.info(f'Searching {directory}.')
 
     if not checkpoints:
         return None
 
-    log.info(f'Found {checkpoints[-1]}.')
+    def progress(path):
+        checkpoint = torch.load(path, map_location='cpu')
+        return int(checkpoint['global_step']), path.stat().st_mtime_ns, path.name
 
-    return checkpoints[-1]
+    checkpoint = max(checkpoints, key=progress)
+    log.info(f'Found {checkpoint}.')
+    return checkpoint
 
 
 @hydra.main(config_path=CONFIG_PATH, config_name=CONFIG_NAME)
 def main(cfg):
-    force_cudnn_initialization()
+    if cfg.trainer.gpus != 0:
+        force_cudnn_initialization()
     setup_config(cfg)
 
     pl.seed_everything(cfg.experiment.seed, workers=True)
@@ -55,13 +59,15 @@ def main(cfg):
     # Optionally load model
     ckpt_path = maybe_resume_training(cfg.experiment)
 
-    if ckpt_path is not None:
-        model_module.backbone = load_backbone(ckpt_path)
-
     # Loggers and callbacks
-    logger = pl.loggers.WandbLogger(project=cfg.experiment.project,
-                                    save_dir=cfg.experiment.save_dir,
-                                    id=cfg.experiment.uuid)
+    if cfg.experiment.get('logger') == 'tensorboard':
+        logger = pl.loggers.TensorBoardLogger(cfg.experiment.save_dir,
+                                              name=cfg.experiment.project,
+                                              version=cfg.experiment.uuid)
+    else:
+        logger = pl.loggers.WandbLogger(project=cfg.experiment.project,
+                                        save_dir=cfg.experiment.save_dir,
+                                        id=cfg.experiment.uuid)
 
     dirpath = cfg.experiment.checkpoint_path
     if not os.path.exists(dirpath):
@@ -72,10 +78,9 @@ def main(cfg):
         ModelCheckpoint(dirpath=dirpath,
                         filename='model',
                         every_n_train_steps=cfg.experiment.checkpoint_interval),
-
-        VisualizationCallback(viz_fn, cfg.experiment.log_image_interval)#,
-        #GitDiffCallback(cfg)
     ]
+    if viz_fn is not None:
+        callbacks.append(VisualizationCallback(viz_fn, cfg.experiment.log_image_interval))
 
     # Train
     trainer = pl.Trainer(logger=logger,

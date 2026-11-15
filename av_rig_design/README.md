@@ -1,16 +1,49 @@
 # Automating AV Camera Rig Design
 
-The code in this repo is used for training an RL agent to design an autonomous vehicle (AV) camera rig. Data from each candidate camera rig is simulated in [CARLA](https://carla.org/). The perception model, implemented as [Cross View Transformers](https://github.com/bradyz/cross_view_transformers), is jointly trained on the task of bird's eye view segmentation.
+[Local setup, collection, verification and CVT training commands](../README.md)
 
-## Autonomous Vehicle Rig Design
+`collect_pretraining.py` owns offline dataset operations; `src/sim_nuscenes.py` owns CARLA capture; `cross_view_transformers/` contains the vendored perception model and training configuration.
 
-All code for AV rig design can be found in this directory. CARLA is a dependency of this code. It must be installed and the server must be running per the CARLA documentation. The CARLA port and traffic manager port can be specified in the config.
+## BU SCC
 
-To run training:
+Run from the repository root. Replace `BU_USERNAME` and `MY_PROJECT`. These SCC installation and submission commands have not been verified on SCC.
 
+```bash
+ssh BU_USERNAME@scc1.bu.edu 'mkdir -p /projectnb/MY_PROJECT/ec518_project /projectnb/MY_PROJECT/datasets /projectnb/MY_PROJECT/cache/torch/hub/checkpoints'
+rsync -av --partial --exclude='__pycache__/' --exclude='*.egg-info/' \
+  av_rig_design/ BU_USERNAME@scc1.bu.edu:/projectnb/MY_PROJECT/ec518_project/av_rig_design/
+rsync -av --partial --checksum "$DISER_DATA_ROOT/" \
+  BU_USERNAME@scc1.bu.edu:/projectnb/MY_PROJECT/datasets/diser_carla_pretrain_20261114_verified/
+rsync -av "$TORCH_HOME/hub/checkpoints/efficientnet-b4-6ed6700e.pth" \
+  BU_USERNAME@scc1.bu.edu:/projectnb/MY_PROJECT/cache/torch/hub/checkpoints/
 ```
-python env.py configs/expt.yaml
-```
-## Acknowledgements
 
-We'd like to thank [Jonah Philion](https://www.cs.toronto.edu/~jphilion/) for the initial version of the CARLA rendering code. We'd also like to thank the authors of [Cross View Transformers](https://github.com/bradyz/cross_view_transformers) for their great work!
+On SCC, configure project-backed Conda storage when prompted by `module load miniconda`:
+
+```bash
+cd /projectnb/MY_PROJECT/ec518_project
+module load miniconda
+conda create -n diser-pretrain -c conda-forge python=3.10.22 pip=24.0
+conda activate diser-pretrain
+python -m pip install torch==1.11.0+cu113 torchvision==0.12.0+cu113 \
+  --extra-index-url https://download.pytorch.org/whl/cu113
+python -m pip install -r av_rig_design/requirements-pretraining.txt
+export DISER_DATA_ROOT=/projectnb/MY_PROJECT/datasets/diser_carla_pretrain_20261114_verified
+export DISER_TRAIN_OUT=/projectnb/MY_PROJECT/diser_cvt_pretraining
+export TORCH_HOME=/projectnb/MY_PROJECT/cache/torch
+export PYTHONPATH="$PWD/av_rig_design/cross_view_transformers"
+mkdir -p "$DISER_TRAIN_OUT"
+python -B av_rig_design/collect_pretraining.py av_rig_design/configs/carla_pretraining.yaml \
+  --output "$DISER_DATA_ROOT" --split train --verify
+python -B av_rig_design/collect_pretraining.py av_rig_design/configs/carla_pretraining.yaml \
+  --output "$DISER_DATA_ROOT" --split val --verify
+python -B av_rig_design/cross_view_transformers/scripts/train.py \
+  +experiment=cvt_carla_pretrain --cfg job
+qsub -P MY_PROJECT -cwd -V -pe omp 4 -l gpus=1 -l gpu_type=A40 -l h_rt=48:00:00 \
+  -b y python -B av_rig_design/cross_view_transformers/scripts/train.py \
+  +experiment=cvt_carla_pretrain experiment.uuid=carla40
+```
+
+## Upstream camera designer
+
+The inherited entry point is `env.py configs/expt.yaml`. Its checkpoint initialization and scheduler transition are separate from pretraining and remain unverified in this branch.

@@ -1,0 +1,29 @@
+# @package _global_
+# Reduced-budget development run; this does not replace the 25k/40-epoch profile.
+defaults:
+  - cvt_carla_pretrain
+  - _self_
+
+experiment:
+  project: diser_carla_development
+
+# DISER_DATA_ROOT must point to the fixed 10k training subset and separate 1k validation set.
+data:
+  expected_train_samples: 10000
+  expected_val_samples: 1000
+
+loader:
+  batch_size: 1
+  num_workers: 4
+
+# Selected after the 200-update RTX A2000 benchmark: about 3.3 hours plus margin.
+# At batch size one on one GPU, max_steps must equal 10,000 * max_epochs.
+trainer:
+  max_epochs: 10
+  max_steps: 100000
+  gpus: 1
+  precision: 32
+
+# A short benchmark must explicitly retain this full-run horizon when limiting trainer steps.
+scheduler:
+  total_steps: ${trainer.max_steps}

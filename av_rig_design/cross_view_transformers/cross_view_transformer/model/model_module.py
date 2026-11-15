@@ -1,9 +1,8 @@
 import torch
-#import pytorch_lightning as pl
+import pytorch_lightning as pl
 
 
-#class ModelModule(pl.LightningModule):
-class ModelModule():
+class ModelModule(pl.LightningModule):
     def __init__(self, backbone, loss_func, metrics, optimizer_args, scheduler_args=None, cfg=None):
         super().__init__()
 
@@ -80,8 +79,11 @@ class ModelModule():
         HACK for https://github.com/PyTorchLightning/pytorch-lightning/issues/11054
         """
         for v in dataloaders:
-            v.sampler.shuffle = True
-            v.sampler.set_epoch(self.current_epoch)
+            # DistributedSampler supports epoch reseeding; ordinary single-GPU samplers do not.
+            if hasattr(v.sampler, 'shuffle'):
+                v.sampler.shuffle = True
+            if hasattr(v.sampler, 'set_epoch'):
+                v.sampler.set_epoch(self.current_epoch)
 
     def configure_optimizers(self, disable_scheduler=False):
         parameters = [x for x in self.backbone.parameters() if x.requires_grad]

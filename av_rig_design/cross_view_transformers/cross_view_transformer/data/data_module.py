@@ -1,18 +1,18 @@
 import torch
-#import pytorch_lightning as pl
+import pytorch_lightning as pl
+from pathlib import Path
 
-from . import get_dataset_module_by_name
-from .carla_dataset import compile_data
+from .carla_dataset import CarlaManifestDataset, compile_data
 
 
-#class DataModule(pl.LightningDataModule):
-class DataModule():
+class DataModule(pl.LightningDataModule):
     def __init__(self, dataset: str, data_config: dict, loader_config: dict):
         super().__init__()
 
         self.data_config = dict(data_config)
         self.loader_config = loader_config
         self.dataroot = data_config['dataset_dir']
+        self.dataset_name = dataset
 
 
     def get_split(self, split, loader=True, shuffle=False):
@@ -34,14 +34,25 @@ class DataModule():
                         'Ncams': 6,
                     }
         dataroot = self.dataroot #+ "/town3/"
+        manifest_data = (self.dataset_name == 'carla_manifest'
+                         or (Path(dataroot) / 'manifest.json').is_file())
         limit = None
         multi = False
-        random_angle = self.data_config["random_angle"]
+        random_angle = self.data_config.get("random_angle", False)
         if split == 'val':
-            #dataroot = "/".join(dataroot.split("/")[:-2]) + "/town05/"
-            #dataroot = '/data/town05/'  #'/val/'
-            limit = 5000
-        elif self.data_config["multi"] != "none":
+            # Manifest captures use an explicit separate validation directory.
+            val_dir = self.data_config.get('val_dir')
+            if manifest_data:
+                if not val_dir or Path(val_dir).resolve() == Path(dataroot).resolve():
+                    raise ValueError('Manifest training requires a separate data.val_dir')
+                if not (Path(val_dir) / 'manifest.json').is_file():
+                    raise ValueError('Validation directory must contain manifest.json')
+                dataroot = val_dir
+            elif val_dir:
+                dataroot = val_dir
+            else:
+                limit = 5000
+        elif not manifest_data and self.data_config.get("multi", "none") != "none":
             ds = self.data_config["multi"].split("_")
             multi = []
             for d in ds:
@@ -55,17 +66,34 @@ class DataModule():
                 d = [path, p, int(d[-1])]
                 multi.append(d)
 
-        pitch_adjust = int(self.data_config["pitch_adjust"])
-        noadjust = self.data_config["noadjust"]
-        dataset = compile_data(dataroot, data_aug_conf=data_aug_conf,
-                               grid_conf=grid_conf, parser_name='segmentationdata',pitch_adjust=pitch_adjust,limit=limit,
-                               noadjust=noadjust,multi=multi,random_angle=random_angle)
+        pitch_adjust = int(self.data_config.get("pitch_adjust", 0))
+        noadjust = self.data_config.get("noadjust", False)
+        if manifest_data:
+            dataset = CarlaManifestDataset(dataroot)
+            if dataset.split != split:
+                raise ValueError(f'Expected {split} split, found {dataset.split} manifest')
+        else:
+            dataset = compile_data(dataroot, data_aug_conf=data_aug_conf,
+                                   grid_conf=grid_conf, parser_name='segmentationdata',
+                                   pitch_adjust=pitch_adjust, limit=limit,
+                                   noadjust=noadjust, multi=multi, random_angle=random_angle)
+        # Long pretraining requires the complete declared datasets; pilot checks may opt out.
+        if self.data_config.get('require_complete', False):
+            if not isinstance(dataset, CarlaManifestDataset) or dataset.status != 'complete':
+                raise ValueError(f'{split} manifest is incomplete; full pretraining is not ready')
+            expected_key = 'expected_train_samples' if split == 'train' else 'expected_val_samples'
+            expected_count = self.data_config.get(expected_key)
+            if expected_count is None or len(dataset) != int(expected_count):
+                raise ValueError(f'{split} dataset has {len(dataset)} samples; expected {expected_count}')
         print("Final dataset length: {}".format(len(dataset)))
 
         if not loader:
             return dataset
 
         loader_config = dict(self.loader_config)
+        # Each sample may have 1..6 views; batch size one avoids padding during CVT pretraining.
+        if isinstance(dataset, CarlaManifestDataset) and loader_config['batch_size'] != 1:
+            raise ValueError('Variable-camera manifest data currently requires batch_size=1')
 
         if loader_config['num_workers'] == 0:
             loader_config['prefetch_factor'] = 2

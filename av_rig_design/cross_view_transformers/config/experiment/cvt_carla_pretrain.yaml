@@ -1,0 +1,47 @@
+# @package _global_
+# Reconstructed 40-epoch vehicle pretraining; dataset generation is a separate command.
+defaults:
+  - override /model: cvt
+  - override /data: nuscenes_vehicle
+  - override /loss: default_loss
+
+# The inherited nuScenes visualizer expects semantic labels absent from vehicle-only captures.
+visualization: null
+
+experiment:
+  project: diser_carla_pretraining
+  logger: tensorboard
+  save_dir: ${oc.env:DISER_TRAIN_OUT}
+  checkpoint_path: ${experiment.save_dir}/${experiment.uuid}/checkpoints
+  seed: 2022
+
+model:
+  outputs:
+    bev: [0, 1]
+    center: [1, 2]
+
+data:
+  dataset: carla_manifest
+  dataset_dir: ${oc.env:DISER_DATA_ROOT}/train
+  val_dir: ${oc.env:DISER_DATA_ROOT}/val
+  labels_dir: ${data.dataset_dir}
+  require_complete: true
+  expected_train_samples: 25000
+  expected_val_samples: 1000
+  image:
+    h: 224
+    w: 400
+
+loader:
+  batch_size: 1
+  num_workers: 4
+
+trainer:
+  max_epochs: 40
+  max_steps: -1
+  gpus: 1
+
+# Paper leaves this schedule unspecified; retain released AdamW/focal-loss settings.
+# With batch size one on one GPU, 25,000 samples x 40 epochs = 1,000,000 steps.
+scheduler:
+  total_steps: 1000000

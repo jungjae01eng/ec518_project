@@ -1,0 +1,29 @@
+# Tested CVT pretraining imports; install PyTorch 1.11.0+cu113 / torchvision 0.12.0+cu113 separately.
+# Use pip<24.1 for Lightning 1.6.2 metadata. CARLA/Open3D are not needed on SCC.
+setuptools==69.5.1
+hydra-core==1.1.1
+omegaconf==2.1.1
+numpy==1.23.5
+Pillow==9.5.0
+opencv-python==4.5.5.64
+pyquaternion==0.9.9
+nuscenes-devkit==1.1.10
+imgaug==0.4.0
+torchmetrics==0.7.2
+pytorch-lightning==1.6.2
+fvcore==0.1.5.post20210825
+einops==0.3.2
+efficientnet-pytorch==0.7.1
+scipy==1.10.1
+matplotlib==3.5.2
+Shapely==1.8.5
+scikit-image==0.21.0
+scikit-learn==1.3.2
+tensorboard==2.9.1
+protobuf==3.19.6
+pyDeprecate==0.3.2
+fsspec==2023.6.0
+tqdm==4.70.1
+PyYAML==6.0.3
+packaging==26.3
+pandas==1.5.3

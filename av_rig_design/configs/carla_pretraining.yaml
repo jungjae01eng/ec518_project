@@ -1,0 +1,30 @@
+# Reconstruction of the paper's random-rig pretraining data; not an author-released recipe.
+train_samples: 25000
+val_samples: 1000
+# Non-layered Town03 crashes in this local 0.9.15 installation; keep all Opt layers loaded.
+train_map: Town03_Opt
+val_map: Town05_Opt
+width: 400
+height: 224
+rig_seed: 2022
+scene_seed: 42
+scene_distribution: original_waypoints_1m
+traffic_manager_cache: regenerated_private_cache
+# Six independent uniform placement decisions; redraw empty rigs.
+camera_count_distribution: conditioned_binomial_6_half
+bounds:
+  x: [-2.090605, 2.090605]
+  y: [-0.997059, 0.997059]
+  z: [1.385296, 1.885296]
+  pitch: [-20.0, 20.0]
+  yaw: [-180.0, 180.0]
+  fov: [50.0, 120.0]
+host: 127.0.0.1
+port: 2034
+tm_port: 8034
+num_npcs: 15
+warmup_frames: 5
+timeout: 30.0
+max_attempts_per_sample: 3
+manifest_every: 25
+min_free_disk_gib: 20
