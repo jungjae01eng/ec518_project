@@ -22,15 +22,20 @@ python -m pip install --no-deps -r av_rig_design/requirements-baseline.lock.txt
 Check that the required packages import:
 ```bash
 python -c "import carla, cv2, gym, torch, torchvision; print('Imports OK')"
+python -c "import pytorch_lightning, torchmetrics; from torch.utils.tensorboard import SummaryWriter; print('Training imports OK')"
 ```
+
+The lock includes native CVT training dependencies; pip 24.0 handles Lightning 1.6.2 metadata. Imports pass in the existing environment; a fresh Conda installation has not been retested.
 
 ---
 ## II. Required assets
 
 - **CARLA 0.9.15 server:** [install or reuse CARLA](https://carla.readthedocs.io/en/0.9.15/start_quickstart/). The commands below expect it at `assets/carla/0.9.15/`.
-- **CVT vehicle checkpoint:** [download the weights](https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt) to `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt`.
+- **CVT vehicle checkpoint (baseline check):** [download the weights](https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt) to `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt`.
 
 EfficientNet weights download automatically on first use and are cached in `.cache/torch`. The nuScenes dataset is not required.
+
+Managed crash tracing below uses system GDB (tested 15.1); keep CARLA’s matching debug symbols beside its executable for readable backtraces.
 
 ---
 ## III. Start CARLA
@@ -92,3 +97,43 @@ OMP_NUM_THREADS=2 python -B av_rig_design/multitask_perception.py \
 ```
 
 It fits only the three reviewed training records, ignores unknown lane cells, and saves predictions, `summary.json`, and a disposable checkpoint with AdamW/OneCycleLR state. The pilot/review files are local artifacts; lane/signal accuracy and generalization remain unverified.
+
+
+---
+## VII. Collect the three-task dataset
+
+The collector saves synchronized 1–6-camera RGB at 400 × 224, calibration, vehicle/lane BEV masks, and governing-signal labels. Invisible governing signals are retained; unknown lane cells are masked.
+
+Collection is paused at 3,653/25,000 training samples; validation and held-out test each have 1,500 verified samples. Controlled recovery and 100/500-sample stability checks passed; Stage 1 and Stage 2 have not started.
+
+Managed collection starts its own CARLA server on port 2040. Leave other CARLA instances stopped, and use the existing dataset's saved settings, catalogs, and approved `reviews/` assets.
+
+Future resume command, only after an explicit request to resume. This launcher uses source/configuration from the collection worktree and keeps a fresh log directory for each run.
+
+```bash
+bash av_rig_design/resume_collection.sh
+```
+
+The existing dataset, runtime and CARLA installation stay in shared local storage. Override `EC518_DATASET_ROOT`, `EC518_PYTHON`, `EC518_CARLA_ROOT` or `EC518_LOG_ROOT` with absolute paths when using a different machine; see [COLLECTION_HANDOFF.md](COLLECTION_HANDOFF.md).
+
+Defaults are 500-sample batches, at most two retries per failed index, and a persistent five-native-failure limit. Restarts preserve sample IDs, seeds, rigs, and completed files; data/label errors stop collection.
+
+Use Ctrl+C to stop normally, then repeat the command to resume. After an abrupt manager death, inspect any uncleared recovery intent; do not delete the state file or reset counters to bypass a failure.
+
+Targets are 25,000 training scenes in Town03_Opt, 1,500 validation in Town05_Opt, and 1,500 held-out test in Town04_Opt. A complete synchronized rig counts as one sample; pilots and debugger-only captures are excluded.
+
+Verify a closed split offline with `--verify` (replace `train` for another split):
+```bash
+DATASET="$PWD/datasets/ec518_multitask_20261115"
+OMP_NUM_THREADS=2 python -B av_rig_design/collect_dataset.py \
+  av_rig_design/configs/multitask_dataset.yaml \
+  --output "$DATASET" --split train --verify
+```
+
+This development dataset uses 16 selected approaches, stationary randomized traffic, 15 randomized weather categories, and documented nonempty random rigs. Signal visibility measures head-surface evidence, not guaranteed state legibility.
+
+[Stage 1](av_rig_design/cross_view_transformers/config/experiment/cvt_ec518_stage1.yaml) fits vehicle-only CVT; [Stage 2](av_rig_design/cross_view_transformers/config/experiment/cvt_ec518_stage2.yaml) adds lane/signal heads using the same training IDs. Full-data verification, a GPU benchmark, and a first-epoch prediction check gate longer training; Stage 2 remains unlaunched.
+
+### Prepared dataset releases
+
+Both datasets have separate local manual-upload snapshots; the three-task release is an incomplete preview. See [dataset cards and manual upload commands](docs/datasets/README.md). No Hugging Face upload was performed.

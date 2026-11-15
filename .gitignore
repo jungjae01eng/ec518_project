@@ -18,6 +18,7 @@ __pycache__/
 .codex/
 AGENTS.md
 PROJECT_STATE.md
+COLLECTION_HANDOFF.md
 
 # Raw and prepared dataset payloads remain local.
 /datasets/
