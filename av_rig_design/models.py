@@ -1,4 +1,5 @@
 import os
+from copy import deepcopy
 import matplotlib.pyplot as plt
 from gym import spaces
 import numpy as np
@@ -192,7 +193,8 @@ class BEVFeatureExtractor(BaseFeaturesExtractor):
         super().__init__(observation_space, features_dim)
         self.dim = features_dim
         self.extractor = Encoder(
-                backbone,
+                # Each policy owns its parameters and BatchNorm buffers during reload.
+                deepcopy(backbone),
                 cross_view,
                 bev_embedding
         )
@@ -213,74 +215,43 @@ class BEVFeatureExtractor(BaseFeaturesExtractor):
         self.conv3 = nn.Conv2d(128, 128, 1, stride=2)
 
     def forward(self, observations):
-        """
-        returns:
-        - z_ac: latent dim for actor critic networks (128)
-        - z_bev: latent dim for perception network (128 x 25 x 25)
-        """
+        """Encode actual views per rig, including mixed-count PPO minibatches.
 
-        #for name, param in self.extractor.named_parameters():
-        #    if name == "layers.0.0.conv1.weight":
-        #        print("Norm: {}".format(th.norm(param)))
-
-        #print("Feature Extractor Forward")
+        Grouping avoids feeding padding through CVT or truncating another rig's
+        views. Empty rigs have no rendered input and receive zero policy features.
+        Grouped training uses the actual-view groups' BatchNorm statistics.
         """
-        print(observations["image"].shape)
-        print(observations["intrinsics"].shape)
-        print(observations["extrinsics"].shape)
-        print(observations["cameras"].shape)
-        """
-        observations["image"] = observations["image"].squeeze(1) #[0]
-        observations["intrinsics"] = observations["intrinsics"].squeeze(1) #[0]
-        observations["extrinsics"] = observations["extrinsics"].squeeze(1) #[0]
+        # Accept the original extra capture-batch axis or direct rig observations.
+        image = observations['image']
+        intrinsics = observations['intrinsics']
+        extrinsics = observations['extrinsics']
+        if image.ndim == 6 and image.shape[1] == 1:
+            image, intrinsics, extrinsics = image[:, 0], intrinsics[:, 0], extrinsics[:, 0]
+        if (image.ndim != 5 or intrinsics.shape != (*image.shape[:2], 3, 3)
+                or extrinsics.shape != (*image.shape[:2], 4, 4)):
+            raise ValueError('Policy observations need ordered RGB and matching calibration')
+        counts = observations['cameras'].reshape(-1)
+        if (counts.numel() != image.shape[0] or not th.isfinite(counts).all()
+                or th.any(counts != counts.long()) or th.any(counts < 0)
+                or th.any(counts > min(6, image.shape[1]))):
+            raise ValueError('Each policy observation needs a valid actual camera count')
 
-        # padding trick
-        cams = int(observations["cameras"][0])
-        observations["image"] = observations["image"][:,:cams,:,:,:]
-        observations["intrinsics"] = observations["intrinsics"][:,:cams,:,:]
-        observations["extrinsics"] = observations["extrinsics"][:,:cams,:,:]
-
-        #"""
-        #print(observations["image"].shape)
-        #print(observations["intrinsics"].shape)
-        #print(observations["extrinsics"].shape)
-        #print(observations["cameras"].shape)
-        #"""
-
-        """
-        images = []
-        intrins = []
-        extrins = []
-        for i in range(observations["image"].shape[0]):
-            images.append(observations["image"][i])
-            intrins.append(observations["intrinsics"][i])
-            extrins.append(observations["extrinsics"][i])
-            #print(observations["image"][i].shape)
-        observations["image"] = th.cat(images,0).unsqueeze(0)
-        observations["intrinsics"] = th.cat(intrins,0).unsqueeze(0)
-        observations["extrinsics"] = th.cat(extrins,0).unsqueeze(0)
-        """
-        """
-        print(observations["image"].shape)
-        print(observations["intrinsics"].shape)
-        print(observations["extrinsics"].shape)
-        """
-
-        # forward pass
-        batch = observations["image"].shape[0]
-        z_bev = self.extractor(observations)
-        z_ac = self.conv1(z_bev)
-        z_ac = self.relu(z_ac)
-        z_ac = self.conv2(z_ac)
-        z_ac = self.relu(z_ac)
-        z_ac = self.conv3(z_ac)
-        z_ac = z_ac.reshape(batch, self.dim)
-
-        #z_ac = th.sum(z_ac, 0, keepdim=True)
-        #print("LATENT CODE SHAPE")
-        #print(z_ac.shape)
-
-        return z_ac
+        # Reassemble groups in original minibatch order without modifying input arrays.
+        features = image.new_zeros((image.shape[0], self.dim))
+        for count in th.unique(counts.long()).tolist():
+            if count == 0:
+                continue
+            indices = th.nonzero(counts == count, as_tuple=False).flatten()
+            batch = dict(image=image[indices, :count], intrinsics=intrinsics[indices, :count],
+                         extrinsics=extrinsics[indices, :count])
+            bev = self.extractor(batch)
+            encoded = self.relu(self.conv1(bev))
+            encoded = self.relu(self.conv2(encoded))
+            encoded = self.conv3(encoded).reshape(len(indices), -1)
+            if encoded.shape[1] != self.dim:
+                raise ValueError('Policy feature dimension differs from its declared size')
+            features = features.index_copy(0, indices, encoded)
+        return features
 
 if __name__ == "__main__":
     fx = BEVFeatureExtractor(None, 128)

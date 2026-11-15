@@ -1,6 +1,7 @@
 """Shared-feature PM for 1–6 calibrated cameras and the original one-update pilot."""
 
 import argparse
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -154,6 +155,225 @@ def supervised_update(model, inputs, targets, optimizer, scheduler=None):
                     per_sample={key: value.detach().cpu().tolist() for key, value in per_sample.items()})
     finally:
         model.eval()
+
+
+def _scheduler_snapshot(scheduler):
+    """Store legacy bound methods as names, without copying their optimizer owner."""
+    if scheduler is None:
+        return None
+    state = scheduler.state_dict()
+    for key, value in state.items():
+        if hasattr(value, '__func__'):
+            state[key] = value.__func__.__module__ + '.' + value.__func__.__qualname__
+    return state
+
+
+def _scheduler_configuration(state):
+    if state is None:
+        return None
+    counters = {'last_epoch', '_step_count', '_last_lr', '_get_lr_called_within_step'}
+    return {key: value for key, value in state.items() if key not in counters}
+
+
+def _training_signature(model, optimizer, scheduler):
+    """Describe the architecture and update configuration without transient counters."""
+    def class_name(value):
+        return type(value).__module__ + '.' + type(value).__qualname__
+
+    parameter_names = {id(value): name for name, value in model.named_parameters()}
+    groups = []
+    for group in optimizer.param_groups:
+        try:
+            names = [parameter_names[id(value)] for value in group['params']]
+        except KeyError as error:
+            raise ValueError('Optimizer contains a parameter outside the perception model') from error
+        # A scheduler changes these values during training; its configuration is checked below.
+        dynamic = {'params', 'lr'}
+        if scheduler is not None and getattr(scheduler, 'cycle_momentum', False):
+            dynamic.update(('betas', 'momentum'))
+        groups.append(dict(parameters=names, options={key: value for key, value in group.items() if key not in dynamic}))
+
+    return dict(
+        model_class=class_name(model),
+        parameters=[(name, tuple(value.shape), str(value.dtype), value.requires_grad)
+                    for name, value in model.named_parameters()],
+        buffers=[(name, tuple(value.shape), str(value.dtype)) for name, value in model.named_buffers()],
+        modules=[(name, class_name(module)) for name, module in model.named_modules()],
+        optimizer_class=class_name(optimizer), optimizer_defaults=deepcopy(optimizer.defaults),
+        optimizer_groups=groups, scheduler_class=None if scheduler is None else class_name(scheduler),
+        scheduler_config=_scheduler_configuration(_scheduler_snapshot(scheduler)))
+
+
+def capture_perception_training_state(model, optimizer, scheduler, optimizer_steps, provenance=None):
+    """Snapshot PM training between updates; the caller owns PPO/replay/scene state.
+
+    Include nonpersistent CVT grids and Torch randomness, which model.state_dict()
+    alone omits. CUDA state is included only when this process already uses CUDA.
+    """
+    if isinstance(optimizer_steps, bool) or not isinstance(optimizer_steps, int) or optimizer_steps < 0:
+        raise ValueError('optimizer_steps must be a nonnegative integer')
+    if scheduler is not None and scheduler.last_epoch != optimizer_steps:
+        raise ValueError('Capture requires a completed optimizer/scheduler update boundary')
+    optimizer_state = optimizer.state_dict()
+    if (optimizer_steps > 0 and isinstance(optimizer, (torch.optim.Adam, torch.optim.AdamW))
+            and not optimizer_state['state']):
+        raise ValueError('Completed Adam updates require initialized parameter state')
+    # Deep-copy once so later updates cannot silently change an in-memory checkpoint.
+    return deepcopy(dict(
+        format_version=1, optimizer_steps=optimizer_steps, provenance=provenance,
+        signature=_training_signature(model, optimizer, scheduler),
+        model=model.state_dict(), buffers=dict(model.named_buffers()),
+        module_modes={name: module.training for name, module in model.named_modules()},
+        optimizer=optimizer_state, optimizer_state_ids=sorted(optimizer_state['state']),
+        scheduler=_scheduler_snapshot(scheduler),
+        torch_rng=torch.get_rng_state(),
+        cuda_rng=torch.cuda.get_rng_state_all() if torch.cuda.is_initialized() else None))
+
+
+def restore_perception_training_state(state, model, optimizer, scheduler, expected_provenance=None):
+    """Strictly restore a compatible snapshot and return its completed update count.
+
+    Validate keys, tensor contracts, update configuration and RNG payloads before
+    mutating the live model. Older format-1 snapshots lack the optional initialized
+    state inventory: they still load, but selective missing Adam states cannot be
+    detected there. Python/NumPy/provider randomness belongs to the caller.
+    """
+    required = {'format_version', 'optimizer_steps', 'provenance', 'signature', 'model', 'buffers',
+                'module_modes', 'optimizer', 'scheduler', 'torch_rng', 'cuda_rng'}
+    if (not isinstance(state, dict) or not required.issubset(state)
+            or set(state) - required - {'optimizer_state_ids'} or state['format_version'] != 1):
+        raise ValueError('Unsupported perception training checkpoint')
+    steps = state['optimizer_steps']
+    if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
+        raise ValueError('Invalid perception optimizer step count')
+    if expected_provenance is not None and state['provenance'] != expected_provenance:
+        raise ValueError('Perception checkpoint provenance differs from the requested run')
+    if state['signature'] != _training_signature(model, optimizer, scheduler):
+        raise ValueError('Perception architecture, optimizer or scheduler configuration differs')
+
+    def validate_tensors(saved, current, description):
+        if not isinstance(saved, dict) or set(saved) != set(current):
+            raise ValueError(description + ' keys differ')
+        for name, value in saved.items():
+            reference = current[name]
+            if (not isinstance(value, torch.Tensor) or value.shape != reference.shape
+                    or value.dtype != reference.dtype or not torch.isfinite(value).all()):
+                raise ValueError(description + ' tensor differs: ' + name)
+
+    validate_tensors(state['model'], model.state_dict(), 'Model state')
+    validate_tensors(state['buffers'], dict(model.named_buffers()), 'Model buffers')
+    modules = dict(model.named_modules())
+    if (set(state['module_modes']) != set(modules)
+            or any(type(value) is not bool for value in state['module_modes'].values())):
+        raise ValueError('Model training modes differ')
+    # Persistent buffers occur in both payloads; reject contradictory copies.
+    for name, value in state['buffers'].items():
+        if name in state['model'] and not torch.equal(value, state['model'][name]):
+            raise ValueError('Conflicting persistent buffer: ' + name)
+
+    saved_optimizer = state['optimizer']
+    current_optimizer = optimizer.state_dict()
+    if (not isinstance(saved_optimizer, dict) or set(saved_optimizer) != {'state', 'param_groups'}
+            or not isinstance(saved_optimizer['state'], dict)
+            or len(saved_optimizer['param_groups']) != len(current_optimizer['param_groups'])):
+        raise ValueError('Optimizer state groups differ')
+    if 'optimizer_state_ids' in state:
+        inventory = state['optimizer_state_ids']
+        if (not isinstance(inventory, list) or any(type(value) is not int for value in inventory)
+                or len(inventory) != len(set(inventory)) or set(inventory) != set(saved_optimizer['state'])):
+            raise ValueError('Initialized optimizer parameter state inventory differs')
+    if steps > 0 and isinstance(optimizer, (torch.optim.Adam, torch.optim.AdamW)) and not saved_optimizer['state']:
+        raise ValueError('Completed Adam updates require initialized parameter state')
+    parameter_ids, parameter_options = {}, {}
+    for saved_group, live_group, current_group in zip(
+            saved_optimizer['param_groups'], optimizer.param_groups, current_optimizer['param_groups']):
+        if (set(saved_group) != set(current_group)
+                or len(saved_group['params']) != len(live_group['params'])):
+            raise ValueError('Optimizer parameter groups differ')
+        dynamic = {'params', 'lr'}
+        if scheduler is not None and getattr(scheduler, 'cycle_momentum', False):
+            dynamic.update(('betas', 'momentum'))
+        if ({key: value for key, value in saved_group.items() if key not in dynamic}
+                != {key: value for key, value in current_group.items() if key not in dynamic}
+                or not np.isfinite(saved_group['lr'])):
+            raise ValueError('Optimizer group configuration differs')
+        for identifier, parameter in zip(saved_group['params'], live_group['params']):
+            if identifier in parameter_ids:
+                raise ValueError('Duplicate optimizer parameter identifier')
+            parameter_ids[identifier] = parameter
+            parameter_options[identifier] = saved_group
+    if not set(saved_optimizer['state']).issubset(parameter_ids):
+        raise ValueError('Optimizer state references an unknown parameter')
+    for identifier, values in saved_optimizer['state'].items():
+        if not isinstance(values, dict):
+            raise ValueError('Malformed optimizer parameter state')
+        if isinstance(optimizer, (torch.optim.Adam, torch.optim.AdamW)):
+            required_moments = {'step', 'exp_avg', 'exp_avg_sq'}
+            if parameter_options[identifier]['amsgrad']:
+                required_moments.add('max_exp_avg_sq')
+            if set(values) != required_moments:
+                raise ValueError('Adam checkpoint is missing or has unexpected moment state')
+            for key in required_moments - {'step'}:
+                if (not isinstance(values[key], torch.Tensor)
+                        or values[key].dtype != parameter_ids[identifier].dtype):
+                    raise ValueError('Adam moment tensor dtype differs: ' + key)
+        for key, value in values.items():
+            if isinstance(value, torch.Tensor) and (
+                    not torch.isfinite(value).all()
+                    or (key != 'step' and value.shape != parameter_ids[identifier].shape)):
+                raise ValueError('Malformed optimizer tensor: ' + key)
+            if key == 'step' and (torch.as_tensor(value).numel() != 1
+                                  or not 0 <= float(value) <= steps or float(value) != int(value)):
+                raise ValueError('Invalid optimizer parameter step')
+
+    if scheduler is None:
+        if state['scheduler'] is not None:
+            raise ValueError('Unexpected scheduler state')
+    else:
+        if not isinstance(state['scheduler'], dict) or set(state['scheduler']) != set(scheduler.state_dict()):
+            raise ValueError('Scheduler state keys differ')
+        if _scheduler_configuration(state['scheduler']) != state['signature']['scheduler_config']:
+            raise ValueError('Saved scheduler configuration differs from its signature')
+        if state['scheduler'].get('last_epoch') != steps:
+            raise ValueError('Scheduler and completed optimizer steps disagree')
+        if state['scheduler'].get('_step_count') != steps + 1:
+            raise ValueError('Scheduler internal step counter disagrees')
+        if state['scheduler'].get('_last_lr') != [group['lr'] for group in saved_optimizer['param_groups']]:
+            raise ValueError('Optimizer learning rates disagree with the scheduler')
+        horizon = state['scheduler'].get('total_steps')
+        if horizon is not None and not 0 <= steps <= horizon:
+            raise ValueError('Optimizer step exceeds the scheduler horizon')
+    try:
+        torch.Generator().set_state(state['torch_rng'].cpu())
+    except (AttributeError, TypeError, RuntimeError) as error:
+        raise ValueError('Invalid Torch CPU RNG state') from error
+    if state['cuda_rng'] is not None:
+        if not torch.cuda.is_available() or len(state['cuda_rng']) != torch.cuda.device_count():
+            raise ValueError('CUDA RNG device count differs')
+        for saved_rng, live_rng in zip(state['cuda_rng'], torch.cuda.get_rng_state_all()):
+            if (not isinstance(saved_rng, torch.Tensor)
+                    or saved_rng.dtype != torch.uint8 or saved_rng.shape != live_rng.shape):
+                raise ValueError('Invalid CUDA RNG state')
+
+    # Everything above is a preflight; load only after all compatibility checks pass.
+    model.load_state_dict(state['model'], strict=True)
+    with torch.no_grad():
+        for name, value in model.named_buffers():
+            value.copy_(state['buffers'][name])
+    optimizer.load_state_dict(deepcopy(saved_optimizer))
+    scheduler_state = deepcopy(state['scheduler'])
+    if scheduler is not None:
+        # Bind legacy saved annealing methods to this scheduler, not a pickled owner.
+        for key, value in scheduler.state_dict().items():
+            if hasattr(value, '__func__'):
+                scheduler_state[key] = value
+        scheduler.load_state_dict(scheduler_state)
+    for name, module in modules.items():
+        module.training = state['module_modes'][name]
+    torch.set_rng_state(state['torch_rng'].cpu())
+    if state['cuda_rng'] is not None:
+        torch.cuda.set_rng_state_all([value.cpu() for value in state['cuda_rng']])
+    return steps
 
 
 def validate_training_case(inputs, targets, metadata, plan):

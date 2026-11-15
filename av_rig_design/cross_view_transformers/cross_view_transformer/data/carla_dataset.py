@@ -3,6 +3,7 @@ import torchvision
 import os
 import numpy as np
 import json
+import hashlib
 from PIL import Image
 import cv2
 from pyquaternion import Quaternion
@@ -521,13 +522,16 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
 
     def __init__(self, dataroot, load_multitask_targets=False):
         self.root = Path(dataroot)
-        manifest = json.loads((self.root / 'manifest.json').read_text())
+        manifest_bytes = (self.root / 'manifest.json').read_bytes()
+        manifest = json.loads(manifest_bytes)
+        self.manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
         version = manifest.get('format_version')
         if version not in (1, 2) or (version == 2 and manifest.get('task') != 'ec518_multitask'):
             raise ValueError('Unsupported CARLA manifest format')
         if manifest.get('status') not in ('collecting', 'complete'):
             raise ValueError('CARLA manifest does not contain admitted samples')
         self.status = manifest['status']
+        self.format_version = version
         self.task = manifest.get('task')
         self.split = manifest.get('split')
         self.samples = manifest['samples']
@@ -539,6 +543,142 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
 
     def __len__(self):
         return len(self.samples)
+
+    def metadata(self, index, verify_checksum=True):
+        """Return checked three-task evaluation metadata, separate from PM inputs.
+
+        Hash verification is on by default and touches only the requested NPZ.
+        Visibility describes head surfaces, never signal-state eligibility. This
+        accessor admits an immutable saved case; it cannot render another rig.
+        """
+        if self.format_version != 2 or self.task != 'ec518_multitask':
+            raise ValueError('Three-task metadata requires an EC518 version 2 manifest')
+        if type(verify_checksum) is not bool:
+            raise ValueError('verify_checksum must be a boolean')
+        record = self.samples[index]
+        relative = Path(record['path'])
+        path = self.root / relative
+        if (relative.is_absolute() or path.is_symlink()
+                or not path.resolve().is_relative_to(self.root.resolve())):
+            raise ValueError('Sample metadata path must stay within its manifest directory')
+        expected_sha = record.get('sha256')
+        if (not isinstance(expected_sha, str) or len(expected_sha) != 64
+                or any(char not in '0123456789abcdef' for char in expected_sha)):
+            raise ValueError('Sample metadata requires a lowercase SHA-256 manifest checksum')
+
+        # Hash and decode one unchanged file; never mutate sample or manifest bytes.
+        before = path.stat()
+        if verify_checksum:
+            digest = hashlib.sha256()
+            with path.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(4 * 1024 * 1024), b''):
+                    digest.update(chunk)
+            if digest.hexdigest() != expected_sha:
+                raise ValueError(f"Sample checksum differs from manifest: {record['sample_id']}")
+        with np.load(path, allow_pickle=False) as saved:
+            metadata = json.loads(str(saved['metadata_json'].item()))
+            sample_id, split = str(saved['sample_id'].item()), str(saved['split'].item())
+            state_array, eligible_array = saved['signal_state'], saved['signal_eligible']
+            count = saved['image'].shape[0]
+            rig = saved['rig_configuration']
+            rgb_frames, snapshot_frame = saved['rgb_frame_ids'], saved['snapshot_frame']
+        after = path.stat()
+        if ((before.st_ino, before.st_size, before.st_mtime_ns)
+                != (after.st_ino, after.st_size, after.st_mtime_ns)):
+            raise ValueError('Sample changed while reading evaluation metadata')
+        if not isinstance(metadata, dict):
+            raise ValueError('Expected a JSON metadata object')
+
+        # Cross-check partition/scene identities instead of trusting directory names.
+        if (self.split not in ('train', 'val', 'test') or split != self.split
+                or record.get('split') != split or metadata.get('split') != split
+                or not sample_id or sample_id != record['sample_id']
+                or metadata.get('sample_id') != sample_id):
+            raise ValueError('Manifest, sample and metadata identities or splits disagree')
+        for key in ('map_name', 'map_fingerprint', 'approach_id'):
+            if not isinstance(metadata.get(key), str) or not metadata[key].strip():
+                raise ValueError(f'Missing evaluation identity: {key}')
+        fingerprint = metadata['map_fingerprint']
+        if (len(fingerprint) != 64 or any(char not in '0123456789abcdef' for char in fingerprint)
+                or type(metadata.get('junction_id')) is not int
+                or type(metadata.get('scene_seed')) is not int):
+            raise ValueError('Invalid map, junction or scene identity')
+        try:
+            approach_parts = [int(value) for value in metadata['approach_id'].split(':')]
+        except ValueError as error:
+            raise ValueError('Invalid approach identity') from error
+        if len(approach_parts) != 4 or approach_parts[0] != metadata['junction_id']:
+            raise ValueError('Approach identity differs from its junction')
+        for key in ('junction_id', 'approach_id', 'scene_seed'):
+            if type(record.get(key)) is not type(metadata[key]) or record.get(key) != metadata[key]:
+                raise ValueError(f'Manifest and metadata disagree: {key}')
+        if type(record.get('camera_count')) is not int or record['camera_count'] != count or not 1 <= count <= 6:
+            raise ValueError('Metadata camera count differs from the saved rig')
+        if rig.shape != (count, 6) or not np.isfinite(rig).all():
+            raise ValueError('Metadata requires finite recorded camera rigs with shape N by 6')
+        if (snapshot_frame.shape != () or snapshot_frame.dtype != np.int64
+                or rgb_frames.shape != (count,) or rgb_frames.dtype != np.int64):
+            raise ValueError('Metadata requires scalar snapshot and per-camera int64 frame IDs')
+        frame = int(snapshot_frame.item())
+        if (frame < 0 or not (rgb_frames == frame).all()
+                or type(record.get('snapshot_frame')) is not int or record['snapshot_frame'] != frame
+                or any(type(metadata.get(key)) is not int or metadata[key] != frame
+                       for key in ('frame', 'image_frame', 'snapshot_frame', 'label_frame', 'signal_frame'))
+                or metadata.get('rgb_frame_ids') != rgb_frames.tolist()):
+            raise ValueError('Metadata frame IDs differ from the captured RGB/labels')
+
+        # Presence and supervision depend on lane association, not camera visibility.
+        if (state_array.shape != () or state_array.dtype != np.int64
+                or eligible_array.shape != () or eligible_array.dtype != bool):
+            raise ValueError('Metadata requires scalar int64/bool signal targets')
+        state, eligible = int(state_array.item()), bool(eligible_array.item())
+        association = metadata.get('signal_association')
+        if not isinstance(association, dict):
+            raise ValueError('Missing governing-signal association')
+        presence, presence_valid = metadata.get('signal_presence'), metadata.get('signal_presence_valid')
+        if type(presence) is not bool or presence_valid is not True:
+            raise ValueError('Evaluation requires verified signal presence or absence')
+        if ((eligible and (state not in (0, 1, 2) or association.get('status') != 'unique' or not presence))
+                or (not eligible and (state != -1 or association.get('status') != 'absent' or presence))
+                or type(record.get('signal_state')) is not int or record['signal_state'] != state
+                or type(record.get('signal_required')) is not bool or record['signal_required'] != eligible):
+            raise ValueError('Signal association, presence, targets or manifest disagree')
+        expected_state = ('Red', 'Yellow', 'Green')[state] if eligible else None
+        if metadata.get('actual_signal_state') != expected_state:
+            raise ValueError('Signal state differs from captured state readback')
+
+        # Preserve true/false/unknown visibility and validate its per-view evidence.
+        views = metadata.get('signal_visibility')
+        if not isinstance(views, list) or len(views) != count:
+            raise ValueError('Signal visibility must correspond to every saved camera')
+        for view in views:
+            if not isinstance(view, dict):
+                raise ValueError('Invalid per-camera visibility record')
+            visible, valid = view.get('visible'), view.get('visibility_valid')
+            in_fov, projection = view.get('in_fov'), view.get('projection_valid')
+            checked = view.get('occlusion_checked')
+            if (type(valid) is not bool or type(projection) is not bool or type(checked) is not bool
+                    or (visible is not None and type(visible) is not bool)
+                    or (in_fov is not None and type(in_fov) is not bool)
+                    or valid != (visible is not None)
+                    or (in_fov is None and projection)
+                    or (visible is True and (not eligible or in_fov is not True or not projection or not checked))
+                    or (visible is False and (not eligible or not projection or (in_fov is not False and not checked)))):
+                raise ValueError('Signal visibility value and evidence disagree')
+        visible_values = [view['visible'] for view in views]
+        aggregate = True if any(value is True for value in visible_values) else (
+            None if any(value is None for value in visible_values) else False)
+        stored_aggregate = metadata.get('signal_visible')
+        if ('signal_visible' not in metadata
+                or (stored_aggregate is not None and type(stored_aggregate) is not bool)
+                or stored_aggregate is not aggregate):
+            raise ValueError('Rig visibility differs from per-camera evidence')
+
+        # These provenance fields belong only to this sidecar, never Sample/model inputs.
+        return dict(metadata, camera_count=count, signal_state=state, signal_eligible=eligible,
+                    rig_configuration=rig.tolist(), rgb_frame_ids=rgb_frames.tolist(),
+                    manifest_sha256=self.manifest_sha256, sample_sha256=expected_sha,
+                    sample_checksum_verified=verify_checksum)
 
     def __getitem__(self, index):
         record = self.samples[index]

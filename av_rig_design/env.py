@@ -31,6 +31,7 @@ from cross_view_transformers import cross_view_transformer
 from cross_view_transformers.cross_view_transformer.losses import BinarySegmentationLoss
 from models import BEVFeatureExtractor, BEVModel, dx, bx, nx
 from rl_utils import SaveOnBestTrainingRewardCallback
+from multitask_ppo import camera_action_spec
 from src.sim_nuscenes import CarlaClient
 from stablebaselines3.common.policies import ActorCriticPolicy 
 from stablebaselines3 import PPO
@@ -194,41 +195,15 @@ class CARLAEnv(gym.Env):
 
         We will normalize between -1 to 1 and then rescale
         """
-        self.action_space = spaces.Box(low=np.array([-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0]),
-                                       high=np.array([1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
-                                       dtype=np.float32) 
-
-        # Ranges for rescaling actions
-        self.cam_thresh_range = [0.0,1.0]
-        self.x_range = [-2.090605,2.090605]
-        #self.x_range = [0.02,1.7]
-        self.y_range = [-0.997059,0.997059]
-        #self.y_range = [-0.49,0.49]
-        self.z_range = [2*0.692648,2*0.692648 + 0.5]
-        #self.z_range = [1.48,1.58]
-        self.pitch_range = [-20.0,20.0]
-        self.yaw_range = [-180.0,180]
-        self.fov_range = [50,120]
-        self.ranges = [self.cam_thresh_range,
-                       self.x_range,
-                       self.y_range,
-                       self.z_range,
-                       self.pitch_range,
-                       self.yaw_range,
-                       self.fov_range]
-
-        # For single cam, we only choose whether to place and height, pitch, and FoV 
+        # The shared runtime and legacy vehicle path use identical native bounds.
+        native_ranges, _ = camera_action_spec(False)
+        (self.cam_thresh_range, self.x_range, self.y_range, self.z_range,
+         self.pitch_range, self.yaw_range, self.fov_range) = native_ranges
+        self.ranges, fixed = camera_action_spec(self.single_cam)
         if self.single_cam:
-            self.action_space = spaces.Box(low=np.array([-1.0, -1.0, -1.0, -1.0]),
-                                           high=np.array([1.0, 1.0, 1.0, 1.0]),
-                                           dtype=np.float32) 
-            self.z_range = [1.49491291905-0.5, 1.49491291905+0.5]
-            self.pitch_range = [-20.0,20.0]
-            self.fov_range = [50,120]
-            self.ranges = [self.cam_thresh_range, self.z_range, self.pitch_range, self.fov_range]
-            self.def_x = 1.72200568478
-            self.def_y = -0.00475453292289
-            self.def_yaw = 0.0
+            self.cam_thresh_range, self.z_range, self.pitch_range, self.fov_range = self.ranges
+            self.def_x, self.def_y, self.def_yaw = fixed['x'], fixed['y'], fixed['yaw']
+        self.action_space = spaces.Box(-1., 1., shape=(len(self.ranges),), dtype=np.float32)
 
         # For mesh, we don't predict z
         if self.mesh:

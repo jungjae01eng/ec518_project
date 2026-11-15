@@ -1,0 +1,33 @@
+# Preparation only. Budgets and a useful common three-task checkpoint are unchosen.
+version: 1
+experiment: A
+# An independently prepared manifest explicitly selects fixed annotation support.
+# Null preserves strict fresh same-frame labels; it never enables a fallback.
+canonical_annotations: null
+environment:
+  single_cam: true
+  episode_len: 1
+  objective: vehicle
+  updates_per_case: 1
+  cam_threshold: 0.5
+  # Diagnostic thirds, separate from supervised loss coefficients; not calibrated.
+  reward_weights: {vehicle: 0.3333333333333333, signal: 0.3333333333333333, lane: 0.3333333333333333}
+perception:
+  architecture: MultiTaskPerception
+  loss_coefficients: {vehicle: 1.0, signal: 1.0, lane: 1.0}
+  common_checkpoint: null
+budget:
+  search_timesteps: null
+  final_adaptation_updates: null
+# Inherited PPO rollout/batch sizes; no training is launched by loading this file.
+ppo:
+  n_steps: 18
+  batch_size: 6
+  n_epochs: 10
+  learning_rate: 0.0003
+  seed: 2022
+references:
+  fixed_rig: [[1.72200568478, -0.00475453292289, 1.49491291905, 0.0, 0.0, 64.5614792846793]]
+  random_count: 3
+  seed: 20261115
+evaluation_threshold: 0.4

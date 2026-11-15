@@ -880,6 +880,36 @@ class MulticameraDatasetGeometryTest(unittest.TestCase):
         self.assertEqual(absent['reason'], 'no_governing_signal')
 
 
+class DatasetFrameObserverTests(unittest.TestCase):
+    def test_optional_observer_does_not_query_or_change_the_world(self):
+        from collect_labels import observe_dataset_frame
+        world = Mock()
+        self.assertIsNone(observe_dataset_frame(world, Mock(frame=10), None))
+        world.get_snapshot.assert_not_called()
+        world.tick.assert_not_called()
+
+    def test_observer_evidence_is_stamped_at_the_current_capture_frame(self):
+        from collect_labels import observe_dataset_frame
+        world, snapshot = Mock(), Mock(frame=10)
+        world.get_snapshot.return_value = snapshot
+        observer = Mock(return_value=dict(ambient_lights=[dict(opendrive_id='1', state='Red')]))
+        result = observe_dataset_frame(world, snapshot, observer)
+        self.assertEqual(result['frame'], 10)
+        observer.assert_called_once_with(world, snapshot)
+        world.tick.assert_not_called()
+
+    def test_observer_rejects_world_advancement_and_wrong_frame_evidence(self):
+        from collect_labels import observe_dataset_frame
+        world, snapshot = Mock(), Mock(frame=10)
+        world.get_snapshot.side_effect = [snapshot, Mock(frame=11)]
+        with self.assertRaisesRegex(RuntimeError, 'advanced during'):
+            observe_dataset_frame(world, snapshot, lambda *_: {})
+        world.get_snapshot.side_effect = None
+        world.get_snapshot.return_value = snapshot
+        with self.assertRaisesRegex(ValueError, 'different frame'):
+            observe_dataset_frame(world, snapshot, lambda *_: dict(frame=9))
+
+
 class DatasetLightRestorationTests(unittest.TestCase):
     """RPC commands can arrive after the first synchronous snapshot."""
 

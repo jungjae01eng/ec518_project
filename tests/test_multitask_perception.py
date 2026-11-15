@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 import tempfile
 import os
+from copy import deepcopy
 
 import numpy as np
 import torch
@@ -23,6 +24,8 @@ from multitask_perception import (
     validate_training_case,
     build_multitask_from_stage1,
     MultiTaskLoss,
+    capture_perception_training_state,
+    restore_perception_training_state,
 )
 from cross_view_transformer.metrics import MaskedLaneIoU, EligibleSignalAccuracy
 from cross_view_transformer.common import setup_model_module
@@ -358,6 +361,160 @@ class MultitaskPerceptionTest(unittest.TestCase):
         self.assertEqual(int(optimizer.state[model.logits]['step']), 1)
         self.assertEqual(scheduler.last_epoch, previous_epoch + 1)
 
+    def test_perception_checkpoint_restores_nonpersistent_buffers_rng_and_exact_continuation(self):
+        def training_pair():
+            model = TinyPM().eval()
+            model.register_buffer('runtime_grid', torch.arange(4.), persistent=False)
+            optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                                                           cycle_momentum=False)
+            return model, optimizer, scheduler
+
+        model, optimizer, scheduler = training_pair()
+        supervised_update(model, camera_inputs(2), small_targets(), optimizer, scheduler)
+        model.runtime_grid.add_(3.)
+        snapshot = capture_perception_training_state(model, optimizer, scheduler, 1, dict(run='fixture'))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'perception-state.pt'
+            torch.save(snapshot, path)
+            snapshot = torch.load(path, map_location='cpu')
+        expected_random = torch.rand(5)
+        frozen_logits = model.logits.detach().clone()
+        # The snapshot must remain independent of later live tensor mutations.
+        model.runtime_grid.add_(1.)
+        model.logits.data.add_(2.)
+        self.assertTrue(torch.equal(snapshot['model']['logits'], frozen_logits))
+        self.assertTrue(torch.equal(snapshot['buffers']['runtime_grid'], torch.arange(4.) + 3.))
+        restored, restored_optimizer, restored_scheduler = training_pair()
+        steps = restore_perception_training_state(snapshot, restored, restored_optimizer, restored_scheduler,
+                                                 expected_provenance=dict(run='fixture'))
+        self.assertEqual(steps, 1)
+        self.assertTrue(torch.equal(torch.rand(5), expected_random))
+        self.assertFalse(restored.training)
+        self.assertTrue(torch.equal(restored.runtime_grid, torch.arange(4.) + 3.))
+
+        # Resume two independent copies from the same checkpoint and compare the next update.
+        restore_perception_training_state(snapshot, model, optimizer, scheduler)
+        first = supervised_update(model, camera_inputs(2), small_targets(), optimizer, scheduler)
+        second = supervised_update(restored, camera_inputs(2), small_targets(), restored_optimizer, restored_scheduler)
+        self.assertEqual(first, second)
+        self.assertTrue(torch.equal(model.logits, restored.logits))
+        self.assertEqual(scheduler.last_epoch, 2)
+        self.assertEqual(restored_scheduler.last_epoch, 2)
+        self.assertEqual(optimizer.param_groups[0]['lr'], restored_optimizer.param_groups[0]['lr'])
+        for key, value in optimizer.state[model.logits].items():
+            self.assertTrue(torch.equal(torch.as_tensor(value),
+                                        torch.as_tensor(restored_optimizer.state[restored.logits][key])))
+        bad = deepcopy(snapshot)
+        identifier = bad['optimizer']['param_groups'][0]['params'][0]
+        bad['optimizer']['state'][identifier]['exp_avg'] = torch.ones(5)
+        with self.assertRaises(ValueError):
+            restore_perception_training_state(bad, restored, restored_optimizer, restored_scheduler)
+        for key, replacement in (('exp_avg', None), ('exp_avg_sq', 0.), ('exp_avg', torch.ones(3).double())):
+            bad = deepcopy(snapshot)
+            if replacement is None:
+                del bad['optimizer']['state'][identifier][key]
+            else:
+                bad['optimizer']['state'][identifier][key] = replacement
+            before = restored.logits.detach().clone()
+            with self.assertRaises(ValueError):
+                restore_perception_training_state(bad, restored, restored_optimizer, restored_scheduler)
+            self.assertTrue(torch.equal(restored.logits, before))
+
+    def test_perception_checkpoint_rejects_corruption_and_configuration_before_mutating(self):
+        model = TinyPM().eval()
+        model.register_buffer('runtime_grid', torch.arange(4.), persistent=False)
+        optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+        scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                                                       cycle_momentum=False)
+        snapshot = capture_perception_training_state(model, optimizer, scheduler, 0, dict(run='fixture'))
+        corruptions = []
+        bad = deepcopy(snapshot)
+        bad['buffers']['runtime_grid'] = torch.ones(3)
+        corruptions.append(bad)
+        bad = deepcopy(snapshot)
+        bad['model']['logits'][0] = float('nan')
+        corruptions.append(bad)
+        bad = deepcopy(snapshot)
+        bad['scheduler']['total_steps'] = 20
+        corruptions.append(bad)
+        bad = deepcopy(snapshot)
+        bad['optimizer_steps'] = 2
+        corruptions.append(bad)
+        bad = deepcopy(snapshot)
+        bad['optimizer']['param_groups'][0]['weight_decay'] = .5
+        corruptions.append(bad)
+        for bad in corruptions:
+            previous = model.logits.detach().clone()
+            rng = torch.get_rng_state().clone()
+            with self.assertRaises(ValueError):
+                restore_perception_training_state(bad, model, optimizer, scheduler)
+            self.assertTrue(torch.equal(model.logits, previous))
+            self.assertTrue(torch.equal(torch.get_rng_state(), rng))
+            self.assertEqual(scheduler.last_epoch, 0)
+        with self.assertRaises(ValueError):
+            restore_perception_training_state(snapshot, model, optimizer, scheduler,
+                                              expected_provenance=dict(run='other'))
+        other_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=20,
+                                                             cycle_momentum=False)
+        with self.assertRaises(ValueError):
+            restore_perception_training_state(snapshot, model, optimizer, other_scheduler)
+
+    def test_initialized_optimizer_inventory_preserves_unused_parameters_and_legacy_v1(self):
+        class PartlyUsedPM(TinyPM):
+            def __init__(self):
+                super().__init__()
+                self.offset = nn.Parameter(torch.tensor(.02))
+                self.unused = nn.Parameter(torch.tensor(.7))
+
+            def forward(self, inputs):
+                return {key: value + self.offset for key, value in super().forward(inputs).items()}
+
+        def training_pair():
+            model = PartlyUsedPM().eval()
+            optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                                                           cycle_momentum=False)
+            return model, optimizer, scheduler
+
+        model, optimizer, scheduler = training_pair()
+        empty = capture_perception_training_state(model, optimizer, scheduler, 0)
+        self.assertEqual(empty['optimizer_state_ids'], [])
+        empty.pop('optimizer_state_ids')
+        self.assertEqual(restore_perception_training_state(empty, model, optimizer, scheduler), 0)
+        supervised_update(model, camera_inputs(2), small_targets(), optimizer, scheduler)
+        snapshot = capture_perception_training_state(model, optimizer, scheduler, 1)
+        self.assertEqual(len(snapshot['optimizer_state_ids']), 2)
+        self.assertEqual(len(snapshot['optimizer']['param_groups'][0]['params']), 3)
+        self.assertNotIn(model.unused, optimizer.state)
+
+        # Existing format-1 snapshots remain valid without the new optional field.
+        legacy = deepcopy(snapshot)
+        legacy.pop('optimizer_state_ids')
+        restored, restored_optimizer, restored_scheduler = training_pair()
+        self.assertEqual(restore_perception_training_state(legacy, restored, restored_optimizer, restored_scheduler), 1)
+        first = supervised_update(model, camera_inputs(2), small_targets(), optimizer, scheduler)
+        second = supervised_update(restored, camera_inputs(2), small_targets(), restored_optimizer, restored_scheduler)
+        self.assertEqual(first, second)
+        for name, parameter in model.named_parameters():
+            self.assertTrue(torch.equal(parameter, dict(restored.named_parameters())[name]))
+        for parameter, restored_parameter in ((model.logits, restored.logits), (model.offset, restored.offset)):
+            for key, value in optimizer.state[parameter].items():
+                self.assertTrue(torch.equal(torch.as_tensor(value),
+                                            torch.as_tensor(restored_optimizer.state[restored_parameter][key])))
+        self.assertNotIn(restored.unused, restored_optimizer.state)
+
+        # A new inventory detects selective deletion, without requiring unused parameters.
+        missing = deepcopy(snapshot)
+        missing['optimizer']['state'].pop(snapshot['optimizer_state_ids'][0])
+        before = restored.logits.detach().clone()
+        with self.assertRaisesRegex(ValueError, 'inventory'):
+            restore_perception_training_state(missing, restored, restored_optimizer, restored_scheduler)
+        self.assertTrue(torch.equal(restored.logits, before))
+        # Even legacy format-1 cannot claim completed Adam updates with no moments.
+        legacy['optimizer']['state'].clear()
+        with self.assertRaisesRegex(ValueError, 'initialized parameter state'):
+            restore_perception_training_state(legacy, restored, restored_optimizer, restored_scheduler)
 
 if __name__ == '__main__':
     unittest.main()

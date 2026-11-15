@@ -649,8 +649,29 @@ def _confirm_dataset_light_freeze_flags(world, saved_lights, deadline, observati
         world.wait_for_tick(remaining)
 
 
+def observe_dataset_frame(world, snapshot, observer):
+    """Read optional evidence at the admitted frame without changing capture behavior.
+
+    Observers may inspect scene state only. This guard rejects a callback or
+    another client advancing the world while that evidence is being read.
+    """
+    if observer is None:
+        return None
+    frame = int(snapshot.frame)
+    if world.get_snapshot().frame != frame:
+        raise RuntimeError('World advanced before the capture-frame observer')
+    evidence = observer(world, snapshot)
+    if not isinstance(evidence, dict):
+        raise ValueError('Capture-frame observer must return structured evidence')
+    if world.get_snapshot().frame != frame:
+        raise RuntimeError('World advanced during the capture-frame observer')
+    if 'frame' in evidence and evidence['frame'] != frame:
+        raise ValueError('Observer evidence belongs to a different frame')
+    return dict(evidence, frame=frame)
+
+
 def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, signal_state,
-                           lane_negative_valid=None, cleanup_record=None):
+                           lane_negative_valid=None, cleanup_record=None, frame_observer=None):
     """Capture one static scene/rig with current vehicle, paint and signal labels.
 
     This is EC518 research data. It does not reproduce DISeR's moving traffic.
@@ -832,6 +853,11 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
             teacher_ground_z=teacher['ground_z'], roadline_tag=teacher['roadline_tag'],
             road_semantic_tag=int(carla.CityObjectLabel.Roads),
             teacher_depth_convention=cfg['depth_convention'], max_ground_error_m=cfg['max_ground_error_m'])
+        # Live optimization may need extra matched-scene evidence before cleanup.
+        # The existing collector supplies no observer and follows its original path.
+        observation = observe_dataset_frame(world, snapshot, frame_observer)
+        if observation is not None:
+            metadata['frame_observation'] = observation
         result = dict(image=np.asarray(rgb, np.uint8).transpose(0, 3, 1, 2),
             intrinsics=intrinsics.astype(np.float32), extrinsics=extrinsics.astype(np.float32),
             bev=build_vehicle_bev(boxes, plan['bev'])[0], lane_bev=lane[0], lane_valid=valid[0],
