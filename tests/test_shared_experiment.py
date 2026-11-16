@@ -1,21 +1,93 @@
 """Profile parity and direct compatibility with the shared Gym environment."""
 
 from copy import deepcopy
+from contextlib import contextmanager
+import hashlib
+import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import torch
 import yaml
 
 from test_multitask_ppo import CaptureProvider, TinyPM
+from test_multitask_perception import TinyCVT
+from test_shared_checkpoint import CheckpointFeatures, assert_equal
+from multitask_perception import MultiTaskPerception, load_multitask_from_stage2
 from multitask_ppo import MultiTaskCameraEnv
-from shared_experiment import load_experiment_config, describe_config
+from shared_experiment import (load_experiment_config, describe_config, load_run_settings,
+                               admit_run, execute_run, _require_policy_device)
+from stablebaselines3 import PPO
 
 ROOT = Path(__file__).resolve().parents[1] / 'av_rig_design/configs'
 
 
+@contextmanager
+def predictable_placement(present=True):
+    """Keep the actual PPO update but choose nonempty or empty fixture actions."""
+    original = PPO.__init__
+
+    def initialize(model, *args, **kwargs):
+        original(model, *args, **kwargs)
+        if getattr(model, 'policy', None) is not None:
+            with torch.no_grad():
+                model.policy.action_net.bias[0] = 2 if present else -2
+                model.policy.log_std.fill_(-6)
+
+    with patch.object(PPO, '__init__', initialize):
+        yield
+
+
+def fixture_settings(directory, config, output='run', stop=2, resume=None):
+    """Create only disposable JSON/file identities; no dataset payloads are used."""
+    root = Path(directory)
+    (root / 'dataset').mkdir(exist_ok=True)
+    for name in ('stage1.ckpt', 'stage2.ckpt'):
+        (root / name).write_bytes(('synthetic identity: ' + name).encode())
+    (root / 'panels.json').write_text(json.dumps({role: [dict(scene_id=role+str(index)) for index in range(2)]
+                                               for role in ('train', 'design_validation')}))
+    settings = dict(version=1, dataset_root=str(root / 'dataset'), panels=str(root / 'panels.json'),
+        canonical_annotations=None, perception_checkpoint=str(root / 'stage2.ckpt'),
+        policy_initializer=str(root / 'stage1.ckpt'), pm_schedule=dict(max_lr=.001, weight_decay=1e-10, total_steps=20),
+        chunk_timesteps=2, stop_timesteps=stop, perception_device='cpu', policy_device='cpu',
+        output=str(root / output), resume=str(resume) if resume else None,
+        server=dict(host='localhost', port=2600, owned=True))
+    path = root / 'run-settings.json'
+    path.write_text(json.dumps(settings))
+    return load_run_settings(path, config)
+
+
+def fixture_components():
+    return TinyPM(), CaptureProvider(), dict(features_extractor_class=CheckpointFeatures, net_arch=[8])
+
+
+class InitializedFeatures(CheckpointFeatures):
+    """A loaded trainable extractor exposes recursive PPO reinitialization."""
+    instances = []
+
+    def __init__(self, observation_space, ckpt_path):
+        super().__init__(observation_space)
+        self.projection = torch.nn.Linear(2, 2)
+        self.projection.load_state_dict(torch.load(ckpt_path, map_location='cpu')['feature_projection'])
+        self.instances.append(self)
+
+    def forward(self, observations):
+        return self.projection(super().forward(observations))
+
+
 class SharedExperimentTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+
+    def bounded_profile(self, name='b', objective='joint'):
+        config = load_experiment_config(ROOT / ('shared_experiment_'+name+'.yaml'), objective)
+        config['ppo'].update(n_steps=2, batch_size=2, n_epochs=1, seed=91)
+        return config
+
     def test_profiles_keep_shared_protocol_and_all_objectives(self):
         profiles = [load_experiment_config(ROOT / ('shared_experiment_'+name+'.yaml')) for name in ('a', 'b')]
         for key in ('perception', 'budget', 'ppo', 'evaluation_threshold', 'canonical_annotations'):
@@ -64,6 +136,256 @@ class SharedExperimentTest(unittest.TestCase):
             for config in bad:
                 path.write_text(yaml.safe_dump(config))
                 with self.assertRaises(ValueError): load_experiment_config(path)
+
+    def test_admission_performs_no_capture_fit_or_output_writes(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            perception, provider, policy = fixture_components()
+            before = deepcopy(perception.state_dict())
+            with predictable_placement():
+                result = admit_run(config, settings, components=(perception, provider, policy))
+            self.assertEqual(result['status'], 'admitted_without_rpc')
+            self.assertEqual(result['provenance']['scope'], 'injected_cpu_fixture')
+            self.assertEqual(provider.calls, 0)
+            self.assertTrue(provider.closed)
+            self.assertEqual(perception.seen_keys, [])
+            assert_equal(self, before, perception.state_dict())
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_policy_device_comparison_accepts_generic_cuda_and_checks_explicit_indices(self):
+        # Device descriptors require no CUDA initialization or allocated tensors.
+        for requested, actual in (('cpu', 'cpu'), ('cuda', 'cuda:0'), ('cuda', 'cuda:1'), ('cuda:1', 'cuda:1')):
+            model = SimpleNamespace(policy=SimpleNamespace(device=torch.device(actual)))
+            _require_policy_device(model, requested)
+        for requested, actual in (('cuda', 'cpu'), ('cuda:1', 'cuda:0'), ('cpu', 'cuda:0')):
+            model = SimpleNamespace(policy=SimpleNamespace(device=torch.device(actual)))
+            with self.subTest(requested=requested, actual=actual), self.assertRaisesRegex(ValueError, 'Policy execution device'):
+                _require_policy_device(model, requested)
+
+    def test_execution_rejects_policy_cuda_fallback_before_fresh_or_resumed_learning(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            settings['policy_device'] = 'cuda'
+            components = fixture_components()
+            # Exercise vendored PPO's actual CUDA-to-CPU fallback without a GPU.
+            with patch('shared_experiment._load_components', return_value=components), \
+                    patch('torch.cuda.is_available', return_value=False), \
+                    patch('rl_utils.learn_multitask_chunk') as learn:
+                with self.assertRaisesRegex(ValueError, 'cpu != cuda'):
+                    execute_run(config, settings)
+            learn.assert_not_called()
+            self.assertEqual(components[1].calls, 0)
+            self.assertTrue(components[1].closed)
+            self.assertEqual(components[0].seen_keys, [])
+
+            settings = fixture_settings(directory, config, output='resumed', stop=4,
+                resume=Path(directory) / 'unused-resume')
+            settings['policy_device'] = 'cuda'
+            components = fixture_components()
+            # Full bundle restoration is covered separately; this isolates a
+            # restored CPU policy returned under the explicit CUDA contract.
+            restored = SimpleNamespace(policy=SimpleNamespace(device=torch.device('cpu')))
+            with patch('shared_experiment._load_components', return_value=components), \
+                    patch('shared_experiment._resume_boundary', return_value=2), \
+                    patch('rl_utils.load_multitask_checkpoint', return_value=restored) as restore, \
+                    patch('rl_utils.learn_multitask_chunk') as learn:
+                with self.assertRaisesRegex(ValueError, 'cpu != cuda'):
+                    execute_run(config, settings)
+            restore.assert_called_once()
+            learn.assert_not_called()
+            self.assertEqual(components[1].calls, 0)
+            self.assertTrue(components[1].closed)
+            self.assertEqual(components[0].seen_keys, [])
+
+    def test_cpu_admission_remains_allowed_for_requested_cuda_execution(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            settings['policy_device'] = 'cuda'
+            components = fixture_components()
+            with patch('shared_experiment._load_components', return_value=components):
+                result = admit_run(config, settings)
+            self.assertEqual(result['status'], 'admitted_without_rpc')
+            self.assertEqual(result['provenance']['devices']['policy_device'], 'cuda')
+            self.assertEqual(components[1].calls, 0)
+            self.assertTrue(components[1].closed)
+            self.assertEqual(components[0].seen_keys, [])
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_settings_reject_test_panels_unbounded_schedule_unsafe_output_and_protocol_changes(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            valid = fixture_settings(directory, config)
+            valid.pop('panel_specification')
+            path = Path(directory) / 'settings.json'
+            for key, value in (('version', True), ('chunk_timesteps', True), ('chunk_timesteps', 3),
+                               ('stop_timesteps', 3), ('output', str(Path(directory) / 'dataset' / 'run')),
+                               ('policy_device', 'automatic'), ('server', dict(host='localhost', port=2040, owned=True)),
+                               ('pm_schedule', dict(max_lr=.001, weight_decay=0., total_steps=2))):
+                changed = deepcopy(valid); changed[key] = value
+                path.write_text(json.dumps(changed))
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    load_run_settings(path, config)
+            path.write_text(json.dumps(valid))
+            changed_profile = deepcopy(config)
+            changed_profile['evaluation_threshold'] = .5
+            with self.assertRaisesRegex(ValueError, 'fixed BEV threshold 0.4'):
+                load_run_settings(path, changed_profile)
+            Path(valid['panels']).write_text(json.dumps(dict(train=[{}], design_validation=[{}], test=[{}])))
+            with self.assertRaisesRegex(ValueError, 'TRAIN and design-validation'):
+                load_run_settings(path, config)
+
+    def test_all_six_conditions_use_real_bounded_ppo_and_keep_terminal_rigs(self):
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            for name in ('a', 'b'):
+                for objective in ('vehicle', 'signal', 'joint'):
+                    with self.subTest(experiment=name, objective=objective):
+                        config = self.bounded_profile(name, objective)
+                        settings = fixture_settings(directory, config, output=name+'-'+objective)
+                        perception, provider, policy = fixture_components()
+                        before = deepcopy(perception.state_dict())
+                        result = execute_run(config, settings, components=(perception, provider, policy))
+                        self.assertEqual(result['timesteps'], 2)
+                        self.assertEqual(result['pm_updates_this_run'], 4)
+                        self.assertEqual(result['capture_queries_this_run'], 8)
+                        self.assertEqual(provider.calls, 4)
+                        self.assertTrue(provider.closed)
+                        for key in before:
+                            self.assertFalse(torch.equal(before[key], perception.state_dict()[key]), key)
+                        output = Path(settings['output'])
+                        self.assertFalse((output / 'INCOMPLETE').exists())
+                        records = [json.loads(line) for line in (output / 'transitions.jsonl').read_text().splitlines()]
+                        self.assertEqual([row['timestep'] for row in records], [1, 2])
+                        self.assertEqual([row['episode_decision'] for row in records], [1, 1] if name == 'a' else [1, 2])
+                        self.assertEqual([row['terminal'] for row in records], [name == 'a'] * 2)
+                        self.assertEqual([len(row['information']['requested_rig']) for row in records], [1, 1] if name == 'a' else [1, 2])
+                        for row in records:
+                            self.assertEqual(row['information']['objective'], objective)
+                            self.assertEqual(len(row['information']['training']), 2)
+                            self.assertEqual(set(row['information']['evaluation']['scores']), {'vehicle', 'lane', 'signal'})
+                            self.assertEqual(row['pm_updates'], 2)
+
+    def test_empty_rigs_record_zero_actual_updates_and_queries(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory, predictable_placement(present=False):
+            settings = fixture_settings(directory, config)
+            perception, provider, policy = fixture_components()
+            before = deepcopy(perception.state_dict())
+            result = execute_run(config, settings, components=(perception, provider, policy))
+            self.assertEqual(result['pm_updates_this_run'], 0)
+            self.assertEqual(result['capture_queries_this_run'], 0)
+            self.assertEqual(provider.calls, 0)
+            assert_equal(self, before, perception.state_dict())
+
+    def test_native_stage2_handoff_then_real_multitask_pm_fit_in_cpu_fixture(self):
+        config = self.bounded_profile('a')
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            settings = fixture_settings(directory, config)
+            encoder = dict(backbone=dict(image_height=224, image_width=400),
+                cross_view=dict(image_height=224, image_width=400),
+                bev_embedding=dict(bev_height=200, bev_width=200, h_meters=100., w_meters=100., offset=0.))
+            torch.save(dict(hyper_parameters=dict(model=dict(encoder=encoder))), settings['policy_initializer'])
+            model = MultiTaskPerception(TinyCVT()).eval()
+            torch.save(dict(hyper_parameters=dict(
+                model=dict(_target_='multitask_perception.build_multitask_from_stage1',
+                           checkpoint_path=settings['policy_initializer']),
+                experiment=dict(native_resume_contract=dict(sources=dict(initialization_checkpoint_sha256=
+                    hashlib.sha256(Path(settings['policy_initializer']).read_bytes()).hexdigest())))),
+                state_dict={'backbone.'+name: value for name, value in model.state_dict().items()}),
+                settings['perception_checkpoint'])
+            with patch('multitask_perception.load_backbone', return_value=TinyCVT()):
+                loaded = load_multitask_from_stage2(settings['perception_checkpoint'])
+            assert_equal(self, model.state_dict(), loaded.state_dict())
+            before = deepcopy(loaded.state_dict())
+            result = execute_run(config, settings, components=(loaded, CaptureProvider(),
+                dict(features_extractor_class=CheckpointFeatures, net_arch=[8])))
+            self.assertEqual(result['pm_updates_this_run'], 4)
+            self.assertEqual(result['provenance']['pm_handoff'], loaded.stage2_provenance)
+            for name in ('cvt.encoder.backbone.weight', 'cvt.to_logits.weight',
+                         'lane_head.weight', 'signal_head.3.weight'):
+                self.assertFalse(torch.equal(before[name], loaded.state_dict()[name]), name)
+
+    def test_runner_resume_matches_same_chunk_schedule_inside_unfinished_episode(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            full = fixture_settings(directory, config, 'full', stop=4)
+            expected = execute_run(config, full, components=fixture_components())
+            half = fixture_settings(directory, config, 'half', stop=2)
+            execute_run(config, half, components=fixture_components())
+            predecessor = Path(half['output']) / 'checkpoint-00000002'
+            resumed = fixture_settings(directory, config, 'resumed', stop=4, resume=predecessor)
+            # A fresh process can admit the predecessor without applying its RNG.
+            admission = admit_run(config, resumed, components=fixture_components())
+            self.assertEqual(admission['completed_timesteps'], 2)
+            actual = execute_run(config, resumed, components=fixture_components())
+            self.assertEqual(actual['initial_timesteps'], 2)
+            self.assertEqual(actual['pm_updates_this_run'], 4)
+            self.assertEqual(actual['optimizer_steps'], expected['optimizer_steps'])
+            records = [json.loads(line) for line in (Path(resumed['output']) / 'transitions.jsonl').read_text().splitlines()]
+            self.assertEqual([row['episode_decision'] for row in records], [3, 4])
+            self.assertFalse(any(row['terminal'] for row in records))
+            expected_state = torch.load(Path(full['output']) / 'checkpoint-00000004' / 'training.pt', map_location='cpu')
+            actual_state = torch.load(Path(resumed['output']) / 'checkpoint-00000004' / 'training.pt', map_location='cpu')
+            assert_equal(self, expected_state['perception'], actual_state['perception'])
+            assert_equal(self, expected_state['environment'], actual_state['environment'])
+            with (Path(full['output']) / 'checkpoint-00000004' / 'policy.zip').open('rb') as stream:
+                full_policy = PPO.load(stream, device='cpu')
+            with (Path(resumed['output']) / 'checkpoint-00000004' / 'policy.zip').open('rb') as stream:
+                resumed_policy = PPO.load(stream, device='cpu')
+            assert_equal(self, full_policy.policy.state_dict(), resumed_policy.policy.state_dict())
+
+    def test_loaded_policy_features_survive_construction_and_coupled_resume(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            full = fixture_settings(directory, config, 'full', stop=4)
+            half = fixture_settings(directory, config, 'half', stop=2)
+            resumed = fixture_settings(directory, config, 'resumed', stop=4,
+                resume=Path(half['output']) / 'checkpoint-00000002')
+            projection = dict(weight=torch.tensor([[2., 3.], [4., 5.]]), bias=torch.tensor([6., 7.]))
+            torch.save(dict(feature_projection=projection), full['policy_initializer'])
+
+            def components():
+                return TinyPM(), CaptureProvider(), dict(features_extractor_class=InitializedFeatures,
+                    features_extractor_kwargs=dict(ckpt_path=full['policy_initializer']), net_arch=[8])
+
+            InitializedFeatures.instances.clear()
+            admission = admit_run(config, half, components=components())
+            self.assertIs(admission['provenance']['policy_ortho_init'], False)
+            assert_equal(self, projection, InitializedFeatures.instances[-1].projection.state_dict())
+            execute_run(config, full, components=components())
+            execute_run(config, half, components=components())
+            execute_run(config, resumed, components=components())
+            with (Path(full['output']) / 'checkpoint-00000004' / 'policy.zip').open('rb') as stream:
+                expected = PPO.load(stream, device='cpu')
+            with (Path(resumed['output']) / 'checkpoint-00000004' / 'policy.zip').open('rb') as stream:
+                actual = PPO.load(stream, device='cpu')
+            self.assertFalse(expected.policy.ortho_init)
+            assert_equal(self, expected.policy.features_extractor.state_dict(), actual.policy.features_extractor.state_dict())
+            self.assertFalse(torch.equal(projection['weight'], actual.policy.features_extractor.projection.weight))
+            InitializedFeatures.instances.clear()
+
+    def test_handoff_and_resume_tampering_fail_before_capture_or_output_creation(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            settings = fixture_settings(directory, config)
+            perception, provider, policy = fixture_components()
+            perception.stage2_provenance = dict(stage1_checkpoint_sha256='0' * 64)
+            with self.assertRaisesRegex(ValueError, 'Stage 1 lineage'):
+                admit_run(config, settings, components=(perception, provider, policy))
+            self.assertTrue(provider.closed)
+            self.assertEqual(provider.calls, 0)
+            execute_run(config, settings, components=fixture_components())
+            checkpoint = Path(settings['output']) / 'checkpoint-00000002'
+            (checkpoint / 'training.pt').write_bytes(b'tampered')
+            resumed = fixture_settings(directory, config, 'rejected', stop=4, resume=checkpoint)
+            components = fixture_components()
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                execute_run(config, resumed, components=components)
+            self.assertTrue(components[1].closed)
+            self.assertEqual(components[1].calls, 0)
+            self.assertFalse(Path(resumed['output']).exists())
 
 
 if __name__ == '__main__': unittest.main()
