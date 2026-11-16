@@ -1,8 +1,7 @@
 import os
 from pathlib import Path
 import hashlib
-from math import isfinite
-from numbers import Integral, Real
+from numbers import Integral
 
 import logging
 import pytorch_lightning as pl
@@ -15,6 +14,9 @@ from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
 from cross_view_transformer.common import setup_config, setup_experiment
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
+from cross_view_transformer.model.model_module import (
+    read_legacy_optimizer_attestation, validate_native_checkpoint,
+)
 
 os.environ["WANDB_MODE"]="offline"
 
@@ -117,31 +119,15 @@ def prepare_training_resume(cfg):
                 or saved_values.get('metrics') != requested_values.get('metrics')):
             raise ValueError('Resume seed or metric configuration differs from saved training hyperparameters')
         schedule = saved['lr_schedulers'][0]
-        optimizer = saved['optimizer_states'][0]
         if not isinstance(schedule, dict) or schedule.get('total_steps') != horizon:
             raise ValueError('Resume scheduler state has a different OneCycle horizon')
-        if (not isinstance(optimizer, dict) or not isinstance(optimizer.get('param_groups'), list)
-                or not optimizer['param_groups'] or not isinstance(optimizer.get('state'), dict)):
-            raise ValueError('Resume checkpoint has no optimizer parameter groups')
-        if step > 0 and not optimizer['state']:
-            raise ValueError('Completed native Adam updates require initialized parameter state')
-        # The native path has one optimizer and one scheduler step per global update.
-        if (type(schedule.get('last_epoch')) is not int or schedule['last_epoch'] != step
-                or type(schedule.get('_step_count')) is not int or schedule['_step_count'] != step + 1):
-            raise ValueError('Resume scheduler counters disagree with global_step')
-        rates = [group.get('lr') for group in optimizer['param_groups'] if isinstance(group, dict)]
-        if (len(rates) != len(optimizer['param_groups'])
-                or any(isinstance(value, bool) or not isinstance(value, Real)
-                       or not isfinite(value) or value < 0 for value in rates)
-                or schedule.get('_last_lr') != rates):
-            raise ValueError('Resume optimizer learning rates disagree with the scheduler')
-        for parameter_state in optimizer['state'].values():
-            if not isinstance(parameter_state, dict) or 'step' not in parameter_state:
-                raise ValueError('Resume Adam state lacks a parameter step')
-            value = torch.as_tensor(parameter_state['step'])
-            if (value.numel() != 1 or value.dtype == torch.bool or not torch.isfinite(value).all()
-                    or not 0 <= float(value) <= step or float(value) != int(value)):
-                raise ValueError('Resume Adam parameter step disagrees with global_step')
+        # Share payload validation with the pre-load model hook; neither applies state.
+        legacy_identity = None
+        if 'native_optimizer_identity' not in saved:
+            attestation = cfg.experiment.get('legacy_optimizer_attestation')
+            if attestation is not None:
+                legacy_identity = read_legacy_optimizer_attestation(attestation, path)
+        validate_native_checkpoint(saved, verified_legacy_identity=legacy_identity)
         log.info('Resuming full training state from %s.', path)
     # ModelModule saves this resolved contract with its normal Lightning hyperparameters.
     with open_dict(cfg.experiment):

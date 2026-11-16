@@ -194,6 +194,10 @@ Use the **same training samples** in both stages. Stage 2 adds lane and signal s
 
 To inspect a profile without training, append `--cfg job --resolve`. To resume, append `experiment.resume_checkpoint=/absolute/path/to/full-training.ckpt` to the appropriate stage command, keeping its original training configuration.
 
+New native checkpoints record versioned optimizer parameter identity and initialized-state inventory. Resume checks names, ordering, groups, tensor contracts, Adam moments, optimizer options, and scheduler consistency before loading state. Legitimately unused parameters may have no optimizer state.
+
+Older checkpoints without this metadata require an independently verified original parameter mapping and initialized-state inventory. For exact continuation, supply a trusted JSON attestation with `+experiment.legacy_optimizer_attestation=/absolute/path/to/verified-attestation.json`. Its [schema and validation](av_rig_design/cross_view_transformers/cross_view_transformer/model/model_module.py) bind the mapping to the checkpoint's SHA-256 and record original-source verification and provenance. The declaration is trusted evidence, not something to generate by guessing from the current model, numeric IDs, or tensor shapes. Missing or incompatible evidence stops full-state resume. Existing checkpoint files are never rewritten; weights-only loading and Stage 1 → Stage 2 transfer remain available.
+
 ---
 ## VI. Camera design
 
