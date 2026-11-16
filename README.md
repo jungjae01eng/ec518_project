@@ -36,9 +36,12 @@ The lock includes native CVT training dependencies; pip 24.0 handles Lightning 1
 EfficientNet weights download automatically on first use and are cached in `.cache/torch`. The nuScenes dataset is not required.
 
 Managed crash tracing below uses system GDB (tested 15.1); keep CARLA’s matching debug symbols beside its executable for readable backtraces.
+Dataset collection does not need a CVT checkpoint; weights are used only for the perception checks and training.
 
 ---
 ## III. Start CARLA
+
+These manual commands are for the baseline and Town01 label pilot. The three-task dataset workflow in section VII starts and stops its own server; leave manual CARLA instances stopped when using that workflow.
 
 Reuse an existing server when available. Otherwise, start one server in terminal 1 and leave that terminal open; offscreen mode renders camera images without opening a simulator window.
 
@@ -102,35 +105,82 @@ It fits only the three reviewed training records, ignores unknown lane cells, an
 ---
 ## VII. Collect the three-task dataset
 
-The collector saves synchronized 1–6-camera RGB at 400 × 224, calibration, vehicle/lane BEV masks, and governing-signal labels. Invisible governing signals are retained; unknown lane cells are masked.
+One **sample** is one synchronized scene/rig containing 1–6 RGB images, calibration, vehicle and lane-marking BEV labels, and governing-signal labels with validity and visibility metadata. Therefore 25,000 training samples usually contain substantially more than 25,000 RGB images. Unknown lane cells remain masked; eligible invisible signals remain included. RGB and calibration are the only perception inputs.
 
-Collection is paused at 3,653/25,000 training samples; validation and held-out test each have 1,500 verified samples. Controlled recovery and 100/500-sample stability checks passed; Stage 1 and Stage 2 have not started.
+The default [configuration](av_rig_design/configs/multitask_dataset.yaml) collects TRAIN **25,000** in Town03_Opt, validation **1,500** in Town05_Opt, and TEST **1,500** in Town04_Opt, serially. The repository includes the small [reviewed reference configuration](av_rig_design/configs/multitask_reference/README.md): 8/4/4 fixed approaches, their map fingerprints, and lane-negative masks. No existing dataset, manifest, checkpoint or collection history is needed. Each live worker must exactly match the reviewed map/server/catalog/static geometry before capturing; new maps or anchors require their own review.
 
-Managed collection starts its own CARLA server on port 2040. Leave other CARLA instances stopped, and use the existing dataset's saved settings, catalogs, and approved `reviews/` assets.
+### Start a new dataset and CARLA
 
-Future resume command, only after an explicit request to resume. This launcher uses source/configuration from the collection worktree and keeps a fresh log directory for each run.
+Activate the environment from section I, install CARLA 0.9.15 as in section II, and run from the repository root. Choose a new or empty output directory:
 
 ```bash
-bash av_rig_design/resume_collection.sh
+export EC518_CARLA_ROOT="$PWD/assets/carla/0.9.15"
+DATASET="$PWD/datasets/my_multitask_dataset"
+OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
+  --config av_rig_design/configs/multitask_dataset.yaml \
+  --output "$DATASET" --port 2040 --new --gdb
 ```
 
-The existing dataset, runtime and CARLA installation stay in shared local storage. Override `EC518_DATASET_ROOT`, `EC518_PYTHON`, `EC518_CARLA_ROOT` or `EC518_LOG_ROOT` with absolute paths when using a different machine; see [COLLECTION_HANDOFF.md](COLLECTION_HANDOFF.md).
+This command initializes all three manifests and independent split recovery states, starts offscreen CARLA automatically, loads each map and collects all splits. Leave other CARLA instances stopped and reserve the GPU for collection. `--gdb` uses an already installed GDB; omit it if native stack traces are not needed. Collection starts no perception or PPO training.
 
-Defaults are 500-sample batches, at most two retries per failed index, and a persistent five-native-failure limit. Restarts preserve sample IDs, seeds, rigs, and completed files; data/label errors stop collection.
+To create and inspect the complete empty dataset structure without starting CARLA, add `--initialize-only` to the new command. Afterwards use `--resume` to start capture. Initialization installs the metadata atomically; an interrupted bootstrap leaves the destination absent/empty or ready for resume. `--new` refuses populated destinations and symlinks, and never replaces an existing dataset.
 
-Use Ctrl+C to stop normally, then repeat the command to resume. After an abrupt manager death, inspect any uncleared recovery intent; do not delete the state file or reset counters to bypass a failure.
+### Resume an interrupted dataset
 
-Targets are 25,000 training scenes in Town03_Opt, 1,500 validation in Town05_Opt, and 1,500 held-out test in Town04_Opt. A complete synchronized rig counts as one sample; pilots and debugger-only captures are excluded.
+Use the same output directory and CARLA installation:
 
-Verify a closed split offline with `--verify` (replace `train` for another split):
 ```bash
-DATASET="$PWD/datasets/ec518_multitask_20261115"
-OMP_NUM_THREADS=2 python -B av_rig_design/collect_dataset.py \
-  av_rig_design/configs/multitask_dataset.yaml \
-  --output "$DATASET" --split train --verify
+OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
+  --output "$DATASET" --resume --gdb
 ```
 
-This development dataset uses 16 selected approaches, stationary randomized traffic, 15 randomized weather categories, and documented nonempty random rigs. Signal visibility measures head-surface evidence, not guaranteed state legibility.
+Resume loads the dataset's saved configuration, port, catalogs and reviews; it does not substitute the current YAML defaults. Checksums, sample IDs, deterministic seeds/rigs and a contiguous admitted prefix are checked before capture. Complete committed orphan files are validated and adopted once; incomplete files are never treated as samples. Existing NPZ files are published without replacement.
+
+Ctrl+C requests cleanup and retains admitted data. Resume with the command above. After an abrupt manager death, an uncleared episode, exhausted budget, or scientific/I/O/cleanup error stops automatic recovery: inspect the saved state and `collection-logs/`, rather than deleting files or resetting counters. Each split retains its own five-native-failure policy and at most two retries at an unadmitted index across invocations. Server episodes are bounded to 500 captures by default. Seeds preserve sampling inputs, not bitwise identical rendered pixels across server episodes.
+
+### Check progress and verify saved data
+
+Read progress while collection is running, without connecting to CARLA:
+
+```bash
+python -B av_rig_design/dataset_workflow.py --output "$DATASET" --status
+```
+
+It reports admitted samples, RGB-image counts, the next manifest ID, targets and recovery state for all splits. Manifests save every 25 admissions and at clean exit, so counts can briefly lag committed files. Start/completion/failure events appear on stdout/stderr. The printed log directory contains `episode-*/worker.log` (progress), `native.log`, cleanup/exit records and any `recovery.json`; these live under `$DATASET/collection-logs/<split>-<run>/`.
+
+After collection has stopped, verify all three splits with the existing file-only label/calibration/frame/provenance verifier:
+
+```bash
+OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
+  --output "$DATASET" --verify
+```
+
+Require `complete: true` for all splits. Partial verification reports are permitted but the workflow exits nonzero while any target is incomplete. Reports are saved as `<split>/verification.json`; an existing report is backed up first. Verification needs no CARLA server, model or GPU. A safely stopped dataset remains verifiable after a blocked/exhausted recovery policy without resetting it; active episodes must first be inspected and closed.
+
+### Configuration and compatibility
+
+| Setting | Meaning |
+| --- | --- |
+| `--output` | Required dataset directory; relative or absolute paths work. |
+| `--config` | Optional new-dataset YAML; defaults to the bundled configuration. Set targets/seeds there. Existing geometry, teacher, rig, scene and map contracts must match the reviewed reference. |
+| `--port` | New RPC port, default 2040; CARLA also needs the next two ports. Saved in the immutable generation plan. A conflicting resume port/config is rejected. |
+| `--carla-root` / `EC518_CARLA_ROOT` | CARLA installation; the flag takes precedence. Default is repository-relative `assets/carla/0.9.15/`. |
+| `--batch-size` | Captures per owned server episode, 1–500; default 500. |
+| `--gdb` | Optional native fault tracing; requires GDB and matching symbols. |
+| `OMP_NUM_THREADS` | Optional CPU thread limit; the examples use 2. |
+| `VK_ICD_FILENAMES` | Optional Vulkan-driver selection. If unset, managed startup retains the tested Linux NVIDIA ICD path; set it for a different local driver installation. |
+
+The shell launcher is now `av_rig_design/collect_dataset.sh`, since it supports new collection as well as resume, status and verification. It forwards the same arguments to the Python workflow. For example, resume the existing dataset with:
+
+```bash
+bash av_rig_design/collect_dataset.sh --output "$DATASET" --resume --gdb
+```
+
+Use `--new` instead of `--resume` with a new or empty output directory to start from scratch. The launcher uses the repository's `.venv/bin/python` by default; set `EC518_PYTHON` to another environment's Python executable when needed. `EC518_CARLA_ROOT` or `--carla-root` selects CARLA. Replace the old `EC518_DATASET_ROOT` override with `--output`; logs now live under that dataset's `collection-logs/` rather than a separate `EC518_LOG_ROOT`. The renamed launcher and `dataset_workflow.py` must be installed together.
+
+Resume recognizes the legacy root recovery state without replacing its counters. No existing data is deleted or reset. Local collection remains paused at **5,153/25,000 TRAIN**, with **1,500 validation / 1,500 TEST**; this documentation does not resume it.
+
+The development protocol uses stationary randomized traffic, 15 weighted random weather categories and 16 fixed approaches, not 28,000 distinct intersections. Lane truth is partial; signal head-surface visibility is not guaranteed bulb-state legibility. Native renderer crashes and historical Vulkan teardown faults remain unresolved. New initialization/orchestration is verified offline; a new live end-to-end collection has not been run for this change.
 
 [Stage 1](av_rig_design/cross_view_transformers/config/experiment/cvt_ec518_stage1.yaml) fits vehicle-only CVT; [Stage 2](av_rig_design/cross_view_transformers/config/experiment/cvt_ec518_stage2.yaml) adds lane/signal heads using the same training IDs. Full-data verification, a GPU benchmark, and a first-epoch prediction check gate longer training; Stage 2 remains unlaunched.
 

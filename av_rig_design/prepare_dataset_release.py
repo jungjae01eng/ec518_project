@@ -45,7 +45,7 @@ def require_stopped(source):
         try:
             arguments = [part.decode(errors='replace')
                          for part in (process / 'cmdline').read_bytes().split(b'\0') if part]
-            if not any(Path(part).name in ('collect_dataset.py', 'collect_pretraining.py')
+            if not any(Path(part).name in ('collect_dataset.py', 'collect_pretraining.py', 'dataset_workflow.py')
                        for part in arguments[1:]):
                 continue
             working_directory = (process / 'cwd').resolve(strict=True)
@@ -56,9 +56,16 @@ def require_stopped(source):
                     raise RuntimeError(f'Collector PID {process.name} is using {source}')
         except (FileNotFoundError, ProcessLookupError):
             continue
-    state = source / 'managed-recovery-state.json'
-    if state.exists() and json.loads(state.read_text()).get('active_episode') is not None:
-        raise RuntimeError('Unresolved managed collection episode; inspect it before staging')
+    # Legacy collection has one root state; the portable workflow keeps one per split.
+    states = [source / 'managed-recovery-state.json'] + [
+        source / split / 'managed-recovery-state.json' for split in SPLITS]
+    for path in states:
+        if not path.exists():
+            continue
+        state = json.loads(path.read_text())
+        if state.get('active_episode') is not None or state.get('blocked_reason'):
+            raise RuntimeError('Unresolved managed collection episode or fatal state; inspect '
+                               + str(path) + ' before staging')
 
 
 @contextmanager

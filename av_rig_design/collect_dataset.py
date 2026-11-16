@@ -658,7 +658,8 @@ quit
         command = ['gdb', '-q', '-nx', '-nh', '-batch', '-iex', 'set auto-load off',
             '-iex', 'set debuginfod enabled off', '-iex', 'set index-cache enabled off',
             '-x', str(commands), '--args'] + command
-    environment = dict(os.environ, VK_ICD_FILENAMES='/usr/share/vulkan/icd.d/nvidia_icd.json')
+    environment = dict(os.environ)
+    environment.setdefault('VK_ICD_FILENAMES', '/usr/share/vulkan/icd.d/nvidia_icd.json')
     with (episode / 'native.log').open('x') as log:
         process = subprocess.Popen(command, cwd=carla_root, env=environment, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
@@ -697,7 +698,16 @@ def managed_world_status(plan):
     return result
 
 
-def managed_collect(args, plan, root, lease_fd):
+def initial_recovery_state(plan, split, catalog, review_hash, retries=2):
+    """Bind a new policy to one split without resetting a saved policy's budget."""
+    policy = dict(version=1, split=split, config_sha256=content_hash(plan),
+        catalog_sha256=content_hash(catalog), lane_review_sha256=review_hash,
+        retries_per_index=retries, maximum_native_failures=5)
+    return dict(policy=policy, historical_events_excluded=True, total_native_failures=0,
+                controlled_terminations=0, per_index={}, active_episode=None)
+
+
+def managed_collect(args, plan, root, lease_fd, state_path=None):
     """Supervise isolated workers; native death never skips a scene index."""
     if args.pilot or args.catalog or args.approach_ids or not 1 <= args.managed_batch_size <= 500:
         raise ValueError('Managed bulk mode requires frozen reviewed catalogs and batch size1..500')
@@ -709,13 +719,13 @@ def managed_collect(args, plan, root, lease_fd):
     _, review_hash = lane_review_masks(args.review, catalog)
     if review_hash is None:
         raise ValueError('Managed collection requires reviewed lane masks')
-    state_path = root / 'managed-recovery-state.json'
-    policy = dict(version=1, split=args.split, config_sha256=content_hash(plan),
-        catalog_sha256=content_hash(catalog), lane_review_sha256=review_hash,
-        retries_per_index=args.managed_retries, maximum_native_failures=5)
-    state = json.loads(state_path.read_text()) if state_path.exists() else dict(policy=policy,
-        historical_events_excluded=True, total_native_failures=0, controlled_terminations=0,
-        per_index={}, active_episode=None)
+    # Legacy callers retain the exact root state file; the full workflow isolates splits.
+    state_path = root / 'managed-recovery-state.json' if state_path is None else Path(state_path)
+    if root.resolve() not in state_path.resolve().parents:
+        raise ValueError('Managed recovery state must remain inside its dataset')
+    initial = initial_recovery_state(plan, args.split, catalog, review_hash, args.managed_retries)
+    policy = initial['policy']
+    state = json.loads(state_path.read_text()) if state_path.exists() else initial
     if state['policy'] != policy:
         raise ValueError('Managed recovery state has a different policy or dataset identity')
     if state.get('active_episode') is not None or state.get('blocked_reason'):
