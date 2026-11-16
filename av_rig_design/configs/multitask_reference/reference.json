@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "carla_version": "0.9.15",
+  "files": {
+    "catalogs/test.json": "89f196ad963c4e5438e230248b25f3781f0c8d1b7de768b4ccd83898799b9bcd",
+    "catalogs/train.json": "7c7671b9f3191de91ba0818eebacb95b8d38a4c76ee3764967bb03a6ec41f62b",
+    "catalogs/val.json": "16708ef16bdd2b29721be4fd667ca61ab5e5959e39c0d68e8984e2f13b03df70",
+    "reference_plan.json": "bbb869e9b3ec5870eed602231898f8d5bfeb470023ce38175bc1e202db85099d",
+    "reviews/test/masks/1249_24_0_-1.npy": "1ef9e74142103b9ef307349b22b3b85dd4b662a19ea7ec9816194b1eadc464f7",
+    "reviews/test/masks/148_15_0_-1.npy": "2e6ef379c92b95b7c23f3654665bad63f1b77d1b00ea0984b4d39ce523cd5dda",
+    "reviews/test/masks/53_26_0_-1.npy": "5d0b90c6f7cf7fa930608fc2a7fa6601f61af0b6c3b4f9f1ba83dfc661b64b39",
+    "reviews/test/masks/916_27_0_-1.npy": "1ec30ad6ef2c916dcea82bc314e518fe798653424324830842cd1ef00fa6f9ca",
+    "reviews/test/review.json": "7e4852bf62a871a0a66b5bf93407ac39cce7eb14e401aeb53f84654803ea5330",
+    "reviews/train/masks/103_24_0_-1.npy": "595fec276e8d89ca9535265e096d99193ce8ce4e95cc0cdadbf9c4a8876fdb23",
+    "reviews/train/masks/1221_28_0_-1.npy": "3a79082e3df412f097a838ef2f46846ba3a2648f7b9b0f2d4d25c7b2218b6e66",
+    "reviews/train/masks/1352_66_0_-1.npy": "29fe54ca1352d06ca1a8561d5925c2b648bdfe4a94686cbc3c0acaab45c6144c",
+    "reviews/train/masks/238_23_0_-1.npy": "0df1ec454cc49de924433ea9c52c808abb4f48bb6b73ecdffe09038fde80917d",
+    "reviews/train/masks/498_0_0_2.npy": "9f31f82501c8799026b5fd57d2189466d3543f77789d181c2bc5ed87f29b3231",
+    "reviews/train/masks/576_0_0_-1.npy": "e037af543fbc7f3af8852e26ca444a2aaddc22bcff401342eead420a0fe98e9f",
+    "reviews/train/masks/655_1_0_-1.npy": "97a5999909a0e6f1106fb78187cb36c22299211ca41d8008f3748826c5e68391",
+    "reviews/train/masks/730_19_0_-1.npy": "564ac0c7077118ca77bc654a1dd04421bf3b135a9dcfbe8550fd088567d72406",
+    "reviews/train/review.json": "d452a9885944a0fe93ce3979db2a0557d9c55864b9322b8aeff04634b6275f3b",
+    "reviews/val/masks/207_21_0_-1.npy": "ea72c362a14fed64cae8744ae916e362b21b1e5b2029431c81df13eb6d766b3d",
+    "reviews/val/masks/396_8_0_-1.npy": "ea76409ac57cfe086ab0050004cfaf34f1d35d77c1104b28d58e2afba9c1e2fc",
+    "reviews/val/masks/53_4_0_-1.npy": "ebf6edf98445042ed57691496d2db666ae89e980541bbf05e2cb9e3ba4ea1df4",
+    "reviews/val/masks/838_2_0_-1.npy": "bf439bef267de2db46f382e907dff1b6e7cf3c7900f0aecc59482b6505074215",
+    "reviews/val/review.json": "17d8dc33f745a21789f10bbc30e76239dab14a53773b396a10f838bba5c34826"
+  },
+  "scope": "Frozen Town03_Opt/Town05_Opt/Town04_Opt catalogs and previously reviewed scoped lane-negative regions; no annotation or sampler changes.",
+  "approach_counts": {
+    "train": 8,
+    "val": 4,
+    "test": 4
+  },
+  "review_provenance": {
+    "reviewer": "Project-lead and independent simulation-geometry assistants",
+    "human_user_review_claimed": false,
+    "original_review_json_preserved": true,
+    "archival_evidence_paths_required_at_runtime": false
+  },
+  "required_live_validation": "Rebuild the actual CARLA catalog, select these approach IDs and require exact catalog equality, including map fingerprint, poses, traffic-light topology and static vehicle geometry. Reapply synchronized per-sample teacher/depth/FoV validity and existing coverage gates."
+}

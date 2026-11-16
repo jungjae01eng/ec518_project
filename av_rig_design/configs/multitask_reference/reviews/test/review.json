@@ -1,0 +1,363 @@
+{
+  "status": "passed_scoped_lane_geometry_review",
+  "split": "test",
+  "map_name": "Town04_Opt",
+  "map_fingerprint": "5750ae6408e0b3f8405fcd782443d220ab9e37b515448a60a5795f3a66ef9e5d",
+  "catalog_sha256": "ae22acf3d35881dd075a411647141e23bf5f5079ab6b907e194588cf7a508d01",
+  "created_utc": "2026-11-15T08:20:42.153913+00:00",
+  "scope": "Only the selected exact ego-anchor poses and reviewed conservative negative ROIs; fresh same-frame teacher/depth/FOV validity is reapplied for every sample.",
+  "approaches": {
+    "53:26:0:-1": {
+      "path": "masks/53_26_0_-1.npy",
+      "sha256": "5d0b90c6f7cf7fa930608fc2a7fa6601f61af0b6c3b4f9f1ba83dfc661b64b39",
+      "reference_frame": 376819,
+      "reference_sample_sha256": "868d52856b3c7630471eb79c8b702ef336fc757eafbffbacf232f1104ad18244",
+      "raw_rgb_sha256": "3ff691991190cc41cc5831a1ff01b1e8751fb75a8e1a12d25031938f39176f10",
+      "coverage": {
+        "negative_cells": 3971,
+        "total_valid_cells": 5861,
+        "negative_tile_counts": [
+          [
+            400,
+            432,
+            315,
+            487
+          ],
+          [
+            0,
+            189,
+            40,
+            0
+          ],
+          [
+            250,
+            330,
+            273,
+            298
+          ],
+          [
+            390,
+            311,
+            224,
+            32
+          ]
+        ],
+        "qualifying_tiles": 12,
+        "passes": true,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      },
+      "pose": [
+        [
+          -0.9999762773513794,
+          -0.006885386537760496,
+          0.0,
+          289.2950134277344
+        ],
+        [
+          0.006885386537760496,
+          -0.9999762773513794,
+          -0.0,
+          -249.9438018798828
+        ],
+        [
+          0.0,
+          -0.0,
+          1.0,
+          0.30433350801467896
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "reference_scope": "fresh_full_vehicle_annotation_reference",
+      "vehicle_scope": "npc_and_static_vehicle_components_excluding_ego",
+      "reference_sample_path": "../../anchor-review/test/reference-00.npz",
+      "raw_rgb_path": "../../anchor-review/test/reference-00/teacher_rgb.png",
+      "review_figure_path": "53_26_0_-1-review.png",
+      "review_figure_sha256": "65f5f27da291b1cc069532952daadb74eb0e11bda2fa6345eb5da98fe57bd346"
+    },
+    "148:15:0:-1": {
+      "path": "masks/148_15_0_-1.npy",
+      "sha256": "2e6ef379c92b95b7c23f3654665bad63f1b77d1b00ea0984b4d39ce523cd5dda",
+      "reference_frame": 1111926,
+      "reference_sample_sha256": "f302f1753813d4b5f9667782bbb35163036978c6dcf64a119f2d3f079aceb7d1",
+      "raw_rgb_sha256": "bb6ca959a4e22cfb6fe031f94a6858507de3da0d467ed92851b385a5f18f5a47",
+      "coverage": {
+        "negative_cells": 8166,
+        "total_valid_cells": 10268,
+        "negative_tile_counts": [
+          [
+            298,
+            271,
+            361,
+            404
+          ],
+          [
+            0,
+            119,
+            54,
+            0
+          ],
+          [
+            359,
+            411,
+            302,
+            430
+          ],
+          [
+            1204,
+            1328,
+            1338,
+            1287
+          ]
+        ],
+        "qualifying_tiles": 13,
+        "passes": true,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      },
+      "pose": [
+        [
+          -0.02293902449309826,
+          -0.9997368454933167,
+          0.0,
+          202.58888244628906
+        ],
+        [
+          0.9997368454933167,
+          -0.02293902449309826,
+          -0.0,
+          -343.9382629394531
+        ],
+        [
+          0.0,
+          -0.0,
+          1.0,
+          0.31959229707717896
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "reference_scope": "fresh_full_vehicle_annotation_reference",
+      "vehicle_scope": "npc_and_static_vehicle_components_excluding_ego",
+      "reference_sample_path": "../../anchor-review/test-replacement-335/reference-04.npz",
+      "raw_rgb_path": "../../anchor-review/test-replacement-335/reference-04/teacher_rgb.png",
+      "review_figure_path": "148_15_0_-1-review.png",
+      "review_figure_sha256": "4cbe623ea2714fe35734e29eef8bb91d772246dd16b10c1e727ddbaa5445faba"
+    },
+    "916:27:0:-1": {
+      "path": "masks/916_27_0_-1.npy",
+      "sha256": "1ec30ad6ef2c916dcea82bc314e518fe798653424324830842cd1ef00fa6f9ca",
+      "reference_frame": 383045,
+      "reference_sample_sha256": "78883a4fc288b663303d2d922d3420f9ed0fbc11a682f3691cf8cc072a30164a",
+      "raw_rgb_sha256": "ddb79a74493f21f70c13ce7863f88c9466c50a8d552ee59911645da7a9f4d425",
+      "coverage": {
+        "negative_cells": 2994,
+        "total_valid_cells": 4732,
+        "negative_tile_counts": [
+          [
+            315,
+            364,
+            299,
+            196
+          ],
+          [
+            0,
+            191,
+            82,
+            0
+          ],
+          [
+            362,
+            237,
+            284,
+            409
+          ],
+          [
+            0,
+            211,
+            44,
+            0
+          ]
+        ],
+        "qualifying_tiles": 10,
+        "passes": true,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      },
+      "pose": [
+        [
+          -0.9999762773513794,
+          -0.006885386537760496,
+          0.0,
+          236.7362518310547
+        ],
+        [
+          0.006885386537760496,
+          -0.9999762773513794,
+          -0.0,
+          -249.58192443847656
+        ],
+        [
+          0.0,
+          -0.0,
+          1.0,
+          0.30433350801467896
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "reference_scope": "fresh_full_vehicle_annotation_reference",
+      "vehicle_scope": "npc_and_static_vehicle_components_excluding_ego",
+      "reference_sample_path": "../../anchor-review/test/reference-05.npz",
+      "raw_rgb_path": "../../anchor-review/test/reference-05/teacher_rgb.png",
+      "review_figure_path": "916_27_0_-1-review.png",
+      "review_figure_sha256": "5e92a0c8aac3f8a8489bb6fa4f64c4e0e38dbfb701582ba8b142dd61e4a35e6a"
+    },
+    "1249:24:0:-1": {
+      "path": "masks/1249_24_0_-1.npy",
+      "sha256": "1ef9e74142103b9ef307349b22b3b85dd4b662a19ea7ec9816194b1eadc464f7",
+      "reference_frame": 381686,
+      "reference_sample_sha256": "9998eb16eea884fd38e8d326d2b90dcd856a50df150febe6f56a6db20f9bb4ee",
+      "raw_rgb_sha256": "21d63a5d870c9e25d326210067bcb5e900bafada1d903f8233d4e775374ff756",
+      "coverage": {
+        "negative_cells": 6842,
+        "total_valid_cells": 8958,
+        "negative_tile_counts": [
+          [
+            40,
+            413,
+            144,
+            1035
+          ],
+          [
+            177,
+            257,
+            97,
+            1283
+          ],
+          [
+            331,
+            431,
+            41,
+            1329
+          ],
+          [
+            214,
+            72,
+            0,
+            978
+          ]
+        ],
+        "qualifying_tiles": 11,
+        "passes": true,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      },
+      "pose": [
+        [
+          0.013464000076055527,
+          0.9999093413352966,
+          0.0,
+          351.4998474121094
+        ],
+        [
+          -0.9999093413352966,
+          0.013464000076055527,
+          0.0,
+          -142.8064422607422
+        ],
+        [
+          0.0,
+          -0.0,
+          1.0,
+          0.30433350801467896
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "reference_scope": "fresh_full_vehicle_annotation_reference",
+      "vehicle_scope": "npc_and_static_vehicle_components_excluding_ego",
+      "reference_sample_path": "../../anchor-review/test/reference-04.npz",
+      "raw_rgb_path": "../../anchor-review/test/reference-04/teacher_rgb.png",
+      "review_figure_path": "1249_24_0_-1-review.png",
+      "review_figure_sha256": "dc144021a01fbbbe727b973180ac6b766eff2ab4c4062676d75c8dc681fa0070"
+    }
+  },
+  "mask_rule": "Fully observed road interior with1m road/occlusion margin and0.5m paint margin; no formerly occluded reference cells approved.",
+  "root_visual_review": {
+    "approved": true,
+    "reviewer": "root project-lead assistant",
+    "human_user_review_claimed": false,
+    "figures": [
+      {
+        "path": "148_15_0_-1-review.png",
+        "sha256": "4cbe623ea2714fe35734e29eef8bb91d772246dd16b10c1e727ddbaa5445faba"
+      }
+    ],
+    "unchanged_approaches_prior_review_path": "../test/review.json",
+    "unchanged_approaches_prior_review_sha256": "15d64f7abeb343d341bb32415f928134d093a57f7cbb929c607dc4350727ce0f",
+    "observations": "Replacement148 rendered white paint, dashes and crosswalks match magenta. Green road interiors are consistent; divider/median uncertainty stays gray unknown. Vehicle/BEV footprints align. Other3 anchors retain their prior scoped visual approval and exact mask bytes."
+  },
+  "independent_geometry_review": {
+    "reviewer": "sim_geometry assistant",
+    "raw_reference_shapes_frames_calibration_checked": true,
+    "candidate_masks_reproduced": true,
+    "source_sha256": "1b24bc91d93137eb62761f376451545a766c48b3de93b54cae3509e9ccbee0c9",
+    "semantic_vehicle_check_path": "../../semantic-vehicle-completeness.json",
+    "semantic_vehicle_check_sha256": "d5f7daeaf6f972eac27a3d31c3cf3710546e5245762909a8946461f7fffb9d68",
+    "replacement_geometry_check_path": "geometry-check.json",
+    "replacement_geometry_check_sha256": "caeb2185978df6fbd3d1ef1315db104519dd95613a3c0d76f7ebdf54fba7de46"
+  },
+  "authorization_scope": "Next bounded25test samples forv5; reuse100train+25val with prior passed verification and hash-preserving reuse evidence. Full collection remains conditional on all actual-frame coverage, integrity, cleanup and training-interface checks.",
+  "limitations": [
+    "This is scoped engineering evidence, not a claim of complete all-map lane truth or perception accuracy.",
+    "HistoricalNPC-only payloads are retained only as annotation-reference evidence; none are promoted into the new full-vehicle training dataset.",
+    "Reference masks never certify formerly occluded cells; future occlusion/depth failures become unknown.",
+    "Vehicle completeness checks cover observable semantic/depth points outside a stated ego neighborhood, with0.5m raster tolerance.",
+    "Actual-frame coverage and cleanup must pass for the new25sample test pilot before any bulk collection."
+  ],
+  "replacement_decision": {
+    "replaced_approach": "335:1:0:-1",
+    "replacement_approach": "148:15:0:-1",
+    "reason": "335 actual-frame NPC occlusion left3898 known cells below4000 floor; choose annotation-reference coverage margin without changing random rigs or admission floors.",
+    "original_review_sha256": "15d64f7abeb343d341bb32415f928134d093a57f7cbb929c607dc4350727ce0f",
+    "unchanged_approaches": [
+      "53:26:0:-1",
+      "916:27:0:-1",
+      "1249:24:0:-1"
+    ]
+  }
+}
