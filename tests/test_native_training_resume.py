@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import pytorch_lightning as pl
 from omegaconf import OmegaConf
@@ -204,6 +205,23 @@ class NativeTrainingResumeTest(unittest.TestCase):
         payload['lr_schedulers'][0].update(last_epoch=0, _step_count=1)
         torch.save(payload, path)
         self.assertEqual(NATIVE.prepare_training_resume(cfg), path)
+
+    def test_native_entrypoint_adds_explicit_callbacks_without_changing_defaults(self):
+        cfg = self.configuration()
+        cfg.experiment.update(logger='tensorboard', project='fixture', checkpoint_path=str(self.root / 'checkpoints'),
+                              checkpoint_interval=1, log_image_interval=1)
+        for extra in ([], [dict(_target_='pytorch_lightning.callbacks.EarlyStopping', monitor='val/loss')]):
+            cfg.experiment.callbacks = extra
+            module, data = object(), object()
+            with mock.patch.object(NATIVE, 'setup_config'), mock.patch.object(NATIVE, 'prepare_training_resume', return_value=None), \
+                    mock.patch.object(NATIVE, 'setup_experiment', return_value=(module, data, None)), \
+                    mock.patch.object(NATIVE.pl.loggers, 'TensorBoardLogger'), mock.patch.object(NATIVE.pl, 'Trainer') as trainer:
+                NATIVE.main.__wrapped__(cfg)
+            callbacks = trainer.call_args.kwargs['callbacks']
+            self.assertEqual(len(callbacks), 2 + len(extra))
+            if extra:
+                self.assertIsInstance(callbacks[-1], pl.callbacks.EarlyStopping)
+            trainer.return_value.fit.assert_called_once_with(module, datamodule=data, ckpt_path=None)
 
     def assert_nested_equal(self, left, right):
         if torch.is_tensor(left):

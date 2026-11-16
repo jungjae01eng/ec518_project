@@ -185,6 +185,8 @@ def main(cfg):
     ]
     if viz_fn is not None:
         callbacks.append(VisualizationCallback(viz_fn, cfg.experiment.log_image_interval))
+    # Explicit callbacks can audit a bounded native run without replacing its trainer.
+    callbacks.extend(hydra.utils.instantiate(callback) for callback in cfg.experiment.get('callbacks', []))
 
     # Lightning restores the model, optimizer, scheduler and loop state exactly once.
     trainer = pl.Trainer(logger=logger,

@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 import tempfile
 import os
+import hashlib
 from copy import deepcopy
 
 import numpy as np
@@ -23,6 +24,7 @@ from multitask_perception import (
     supervised_update,
     validate_training_case,
     build_multitask_from_stage1,
+    load_multitask_from_stage2,
     MultiTaskLoss,
     capture_perception_training_state,
     restore_perception_training_state,
@@ -271,6 +273,80 @@ class MultitaskPerceptionTest(unittest.TestCase):
                 load.assert_not_called()
         with self.assertRaises(ValueError):
             build_multitask_from_stage1(None)
+
+    def test_native_stage2_weights_load_all_heads_from_retained_stage1(self):
+        encoder = dict(backbone=dict(image_height=224, image_width=400),
+                       cross_view=dict(image_height=224, image_width=400),
+                       bev_embedding=dict(bev_height=200, bev_width=200, h_meters=100., w_meters=100., offset=0.))
+        with tempfile.TemporaryDirectory() as temporary:
+            stage1 = Path(temporary) / 'stage1.ckpt'
+            stage2 = Path(temporary) / 'stage2.ckpt'
+            torch.save(dict(hyper_parameters=dict(model=dict(encoder=encoder))), stage1)
+            model = MultiTaskPerception(TinyCVT()).eval()
+            saved = dict(
+                hyper_parameters=dict(
+                    model=dict(_target_='multitask_perception.build_multitask_from_stage1', checkpoint_path=str(stage1)),
+                    experiment=dict(native_resume_contract=dict(sources=dict(
+                        initialization_checkpoint_sha256=hashlib.sha256(stage1.read_bytes()).hexdigest())))),
+                state_dict={'backbone.' + name: value for name, value in model.state_dict().items()})
+            torch.save(saved, stage2)
+            with mock.patch('multitask_perception.load_backbone', return_value=TinyCVT()) as load:
+                loaded = load_multitask_from_stage2(stage2)
+                load.assert_called_once_with(str(stage1))
+            self.assertFalse(loaded.training)
+            self.assertEqual(loaded.stage2_provenance['stage1_checkpoint_sha256'],
+                             hashlib.sha256(stage1.read_bytes()).hexdigest())
+            self.assertEqual(loaded.stage2_provenance['checkpoint_sha256'], hashlib.sha256(stage2.read_bytes()).hexdigest())
+            self.assertTrue(loaded.stage2_provenance['native_source_contract'])
+            for name, value in model.state_dict().items():
+                self.assertTrue(torch.equal(value, loaded.state_dict()[name]), name)
+            with torch.no_grad():
+                expected, actual = model(camera_inputs()), loaded(camera_inputs())
+            for task in expected:
+                self.assertTrue(torch.equal(expected[task], actual[task]), task)
+
+            # Older native Stage 2 weights without a source contract still load strictly.
+            del saved['hyper_parameters']['experiment']
+            torch.save(saved, stage2)
+            with mock.patch('multitask_perception.load_backbone', return_value=TinyCVT()):
+                self.assertIsInstance(load_multitask_from_stage2(stage2), MultiTaskPerception)
+
+    def test_native_stage2_weights_reject_wrong_factory_heads_prefix_and_changed_initializer(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            stage1 = Path(temporary) / 'retained.ckpt'
+            stage2 = Path(temporary) / 'stage2.ckpt'
+            stage1.write_bytes(b'fixture initializer')
+            saved = dict(
+                hyper_parameters=dict(
+                    model=dict(_target_='multitask_perception.build_multitask_from_stage1', checkpoint_path=str(stage1)),
+                    experiment=dict(native_resume_contract=dict(sources=dict(
+                        initialization_checkpoint_sha256=hashlib.sha256(stage1.read_bytes()).hexdigest())))),
+                state_dict={'backbone.' + name: value for name, value in MultiTaskPerception(TinyCVT()).state_dict().items()})
+            changes = [
+                ('factory', lambda value: value['hyper_parameters']['model'].update(_target_='original.vehicle.CVT'), ValueError),
+                ('head', lambda value: value['state_dict'].pop('backbone.signal_head.3.weight'), RuntimeError),
+                ('prefix', lambda value: value['state_dict'].update({'encoder.weight': torch.ones(1)}), ValueError),
+                ('nan', lambda value: value['state_dict']['backbone.lane_head.bias'].fill_(float('nan')), ValueError),
+                ('inf', lambda value: value['state_dict']['backbone.lane_head.bias'].fill_(float('inf')), ValueError),
+                ('contract', lambda value: value['hyper_parameters']['experiment'].update(native_resume_contract={}), ValueError),
+            ]
+            for label, change, error in changes:
+                with self.subTest(label=label):
+                    bad = deepcopy(saved)
+                    change(bad)
+                    torch.save(bad, stage2)
+                    with mock.patch('multitask_perception.build_multitask_from_stage1',
+                                    return_value=MultiTaskPerception(TinyCVT())), self.assertRaises(error):
+                        load_multitask_from_stage2(stage2)
+            torch.save(saved, stage2)
+            stage1.write_bytes(b'changed initializer')
+            with mock.patch('multitask_perception.build_multitask_from_stage1') as build:
+                with self.assertRaisesRegex(ValueError, 'differs from the native source contract'):
+                    load_multitask_from_stage2(stage2)
+                build.assert_not_called()
+            stage1.unlink()
+            with self.assertRaises(FileNotFoundError):
+                load_multitask_from_stage2(stage2)
 
     def test_lane_and_signal_metrics_aggregate_valid_counts(self):
         lane = MaskedLaneIoU()
