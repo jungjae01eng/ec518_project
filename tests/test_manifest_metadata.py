@@ -85,6 +85,41 @@ class ManifestMetadataTest(unittest.TestCase):
         self.assertIsNone(result['signal_visible'])
         self.assertIs(result['signal_eligible'], True)
 
+    def test_invalid_projection_cannot_claim_known_field_of_view(self):
+        view = self.metadata['signal_visibility'][0]
+        view.update(visible=None, visibility_valid=False,
+                    projection_valid=False, occlusion_checked=False)
+        self.metadata['signal_visible'] = None
+        for in_fov in (False, True):
+            with self.subTest(in_fov=in_fov):
+                view['in_fov'] = in_fov
+                self.write_fixture()
+                with self.assertRaisesRegex(ValueError, 'visibility value and evidence'):
+                    self.dataset().metadata(0)
+
+    def test_unknown_projection_keeps_governing_signal_eligible(self):
+        self.metadata['signal_visibility'][0].update(
+            visible=None, visibility_valid=False, in_fov=None,
+            projection_valid=False, occlusion_checked=False)
+        self.metadata['signal_visible'] = None
+        self.write_fixture()
+        result = self.dataset().metadata(0)
+        self.assertIsNone(result['signal_visibility'][0]['in_fov'])
+        self.assertIsNone(result['signal_visible'])
+        self.assertIs(result['signal_eligible'], True)
+        self.assertEqual(result['signal_state'], 0)
+
+    def test_verified_invisible_governing_signal_stays_eligible(self):
+        for in_fov, occlusion_checked in ((False, False), (True, True)):
+            with self.subTest(in_fov=in_fov, occlusion_checked=occlusion_checked):
+                for view in self.metadata['signal_visibility']:
+                    view.update(in_fov=in_fov, occlusion_checked=occlusion_checked)
+                self.write_fixture()
+                result = self.dataset().metadata(0)
+                self.assertIs(result['signal_visible'], False)
+                self.assertIs(result['signal_eligible'], True)
+                self.assertEqual(result['signal_state'], 0)
+
     def test_confirmed_absence_remains_ineligible(self):
         self.metadata.update(signal_association=dict(status='absent'), signal_presence=False,
                              signal_visible=None, actual_signal_state=None)

@@ -1,8 +1,9 @@
 """Profile parity and direct compatibility with the shared Gym environment."""
 
 from copy import deepcopy
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -151,6 +152,81 @@ class SharedExperimentTest(unittest.TestCase):
             self.assertTrue(provider.closed)
             self.assertEqual(perception.seen_keys, [])
             assert_equal(self, before, perception.state_dict())
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_primary_failures_survive_cleanup_failures_at_each_run_boundary(self):
+        config = self.bounded_profile()
+        for stage, target in (('setup', 'shared_experiment._file_sha256'),
+                              ('admission', 'shared_experiment._resume_boundary'),
+                              ('execution', 'rl_utils.learn_multitask_chunk')):
+            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
+                settings = fixture_settings(directory, config)
+                components = fixture_components()
+                primary = ValueError('original ' + stage + ' failure')
+                stderr = StringIO()
+                run = execute_run if stage == 'execution' else admit_run
+                with patch(target, side_effect=primary), \
+                        patch.object(components[1], 'close', side_effect=RuntimeError('actor cleanup unverified')), \
+                        redirect_stderr(stderr), self.assertRaises(ValueError) as caught:
+                    run(config, settings, components=components)
+                self.assertIs(caught.exception, primary)
+                self.assertIn("RuntimeError('actor cleanup unverified')", stderr.getvalue())
+                self.assertEqual(components[1].calls, 0)
+                output = Path(settings['output'])
+                self.assertEqual(output.exists(), stage == 'execution')
+                if stage == 'execution':
+                    self.assertTrue((output / 'INCOMPLETE').exists())
+                    self.assertFalse((output / 'summary.json').exists())
+
+    def test_provider_construction_failure_survives_owner_cleanup_failure(self):
+        from shared_experiment import _load_components
+
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            primary = ValueError('provider construction failed')
+            stderr = StringIO()
+            plan = dict(splits={role: dict(map_name='Town01') for role in ('train', 'val')})
+            with patch('multitask_perception.load_multitask_from_stage2', return_value=TinyPM()), \
+                    patch('src.multitask_labels.load_dataset_plan', return_value=plan), \
+                    patch('carla_provider.ExclusiveCarlaOwner') as owner, \
+                    patch('carla_provider.CarlaCaptureProvider.from_dataset', side_effect=primary), \
+                    redirect_stderr(stderr), self.assertRaises(ValueError) as caught:
+                owner.return_value.close.side_effect = RuntimeError('owner cleanup unverified')
+                _load_components(config, settings, 'cpu')
+            self.assertIs(caught.exception, primary)
+            owner.return_value.close.assert_called_once()
+            self.assertIn("RuntimeError('owner cleanup unverified')", stderr.getvalue())
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_cleanup_failure_without_an_earlier_error_remains_fatal(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            components = fixture_components()
+            failure = RuntimeError('actor cleanup unverified')
+            with patch.object(components[1], 'close', side_effect=failure), \
+                    self.assertRaises(RuntimeError) as caught:
+                admit_run(config, settings, components=components)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(components[1].calls, 0)
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_admission_cleanup_failure_is_fatal_inside_a_callers_exception_handler(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            components = fixture_components()
+            failure = RuntimeError('actor cleanup unverified')
+            # A caller retrying from its own except block has no active run failure.
+            try:
+                raise ValueError('unrelated caller error')
+            except ValueError:
+                with patch.object(components[1], 'close', side_effect=failure), \
+                        redirect_stderr(StringIO()), self.assertRaises(RuntimeError) as caught:
+                    admit_run(config, settings, components=components)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual(components[1].calls, 0)
             self.assertFalse(Path(settings['output']).exists())
 
     def test_policy_device_comparison_accepts_generic_cuda_and_checks_explicit_indices(self):

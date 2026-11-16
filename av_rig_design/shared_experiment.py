@@ -95,6 +95,16 @@ def _file_sha256(path):
     return digest.hexdigest()
 
 
+def _close_preserving_error(resource, primary_error=None):
+    """Report secondary cleanup failures without replacing the original error."""
+    try:
+        resource.close()
+    except BaseException as cleanup_error:
+        if primary_error is None:
+            raise
+        print('Resource cleanup also failed: ' + repr(cleanup_error), file=sys.stderr)
+
+
 def load_run_settings(path, config):
     """Read explicit development-run inputs; this function does no model or RPC work.
 
@@ -186,8 +196,8 @@ def _load_components(config, settings, device):
         provider = CarlaCaptureProvider.from_dataset(settings['dataset_root'], settings['panel_specification'],
             owner, single_cam=config['environment']['single_cam'],
             canonical_annotations=settings['canonical_annotations'])
-    except BaseException:
-        owner.close()
+    except BaseException as error:
+        _close_preserving_error(owner, error)
         raise
     policy_kwargs = dict(features_extractor_class=BEVFeatureExtractor,
         features_extractor_kwargs=dict(features_dim=2048, ckpt_path=settings['policy_initializer']))
@@ -256,8 +266,8 @@ def _prepare_run(config, settings, *, components=None, admission=False):
             model = PPO('MultiInputPolicy', DummyVecEnv([lambda: environment]),
                 policy_kwargs=policy_kwargs, device='cpu' if admission else settings['policy_device'], **config['ppo'])
         return environment, model, provenance
-    except BaseException:
-        (environment if environment is not None else provider).close()
+    except BaseException as error:
+        _close_preserving_error(environment if environment is not None else provider, error)
         raise
 
 
@@ -283,14 +293,18 @@ def _resume_boundary(settings, provenance):
 def admit_run(config, settings, *, components=None):
     """Verify CPU construction and files only; no captures, fitting or output writes."""
     environment, model, provenance = _prepare_run(config, settings, components=components, admission=True)
+    primary_error = None
     try:
         completed = _resume_boundary(settings, provenance)
         return dict(status='admitted_without_rpc', provenance=provenance, completed_timesteps=completed,
             stop_timesteps=settings['stop_timesteps'], chunk_timesteps=settings['chunk_timesteps'],
             maximum_pm_updates=settings['stop_timesteps'] * len(settings['panel_specification']['train']),
             limitations='CPU construction and file admission only. GPU execution, live matching, resume application, useful PM quality, rig selection, equal adaptation and TEST evaluation are not verified.')
+    except BaseException as error:
+        primary_error = error
+        raise
     finally:
-        environment.close()
+        _close_preserving_error(environment, primary_error)
 
 
 def _require_policy_device(model, requested_device):
@@ -313,6 +327,7 @@ def execute_run(config, settings, *, components=None):
     """
     from rl_utils import learn_multitask_chunk, load_multitask_checkpoint, save_multitask_checkpoint
     environment, model, provenance = _prepare_run(config, settings, components=components)
+    primary_error = None
     try:
         completed = _resume_boundary(settings, provenance)
         output = Path(settings['output'])
@@ -352,13 +367,11 @@ def execute_run(config, settings, *, components=None):
         (output / 'summary.json').write_text(json.dumps(summary, indent=2, allow_nan=False) + '\n')
         marker.unlink()
         return summary
+    except BaseException as error:
+        primary_error = error
+        raise
     finally:
-        primary_error = sys.exc_info()[1]
-        try:
-            environment.close()
-        except BaseException:
-            if primary_error is None:
-                raise
+        _close_preserving_error(environment, primary_error)
 
 
 if __name__ == '__main__':

@@ -536,6 +536,169 @@ class MultitaskPerceptionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore_perception_training_state(snapshot, model, optimizer, other_scheduler)
 
+    def assert_training_state_equal(self, expected, actual):
+        """Compare snapshots, including moments, buffers, modes and RNG tensors."""
+        if torch.is_tensor(expected):
+            self.assertTrue(torch.equal(expected, actual))
+        elif isinstance(expected, dict):
+            self.assertEqual(set(expected), set(actual))
+            for key in expected:
+                self.assert_training_state_equal(expected[key], actual[key])
+        elif isinstance(expected, (list, tuple)):
+            self.assertEqual(len(expected), len(actual))
+            for left, right in zip(expected, actual):
+                self.assert_training_state_equal(left, right)
+        else:
+            self.assertEqual(expected, actual)
+
+    def test_perception_checkpoint_rejects_reordered_optimizer_ids_before_mutation(self):
+        model = nn.ParameterList([nn.Parameter(torch.tensor([1., 2.])),
+                                  nn.Parameter(torch.tensor([3., 4.]))])
+        optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+        (model[0].square().sum() + 3 * model[1].square().sum()).backward()
+        optimizer.step()
+        snapshot = capture_perception_training_state(model, optimizer, None, 1)
+        identifiers = snapshot['optimizer']['param_groups'][0]['params']
+        self.assertFalse(torch.equal(snapshot['optimizer']['state'][identifiers[0]]['exp_avg'],
+                                     snapshot['optimizer']['state'][identifiers[1]]['exp_avg']))
+        bad = deepcopy(snapshot)
+        bad['optimizer']['param_groups'][0]['params'].reverse()
+        # Distinct live values make any premature model load observable as well.
+        with torch.no_grad():
+            model[0].add_(7.)
+        before = capture_perception_training_state(model, optimizer, None, 1)
+        with self.assertRaisesRegex(ValueError, 'Optimizer parameter groups differ'):
+            restore_perception_training_state(bad, model, optimizer, None)
+        self.assert_training_state_equal(before, capture_perception_training_state(model, optimizer, None, 1))
+
+    def test_cyclic_optimizer_options_reject_invalid_values_and_preserve_valid_legacy_continuation(self):
+        def training_pair(kind):
+            model = nn.Linear(2, 1).eval()
+            if kind == 'adam':
+                optimizer = torch.optim.AdamW(model.parameters(), lr=.001, betas=(.83, .97))
+                bounds = dict(base_momentum=.55, max_momentum=.87)
+            else:
+                optimizer = torch.optim.SGD(model.parameters(), lr=.001, momentum=.2)
+                # Native SGD permits momentum above one; the preflight must preserve it.
+                bounds = dict(base_momentum=1.1, max_momentum=1.4)
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                                                           cycle_momentum=True, **bounds)
+            return model, optimizer, scheduler
+
+        def update(model, optimizer, scheduler):
+            optimizer.zero_grad(set_to_none=True)
+            model(torch.tensor([[1., 2.]])).square().sum().backward()
+            optimizer.step()
+            scheduler.step()
+
+        for kind in ('adam', 'sgd'):
+            model, optimizer, scheduler = training_pair(kind)
+            update(model, optimizer, scheduler)
+            snapshot = capture_perception_training_state(model, optimizer, scheduler, 1)
+            if kind == 'sgd':
+                self.assertGreater(snapshot['optimizer']['param_groups'][0]['momentum'], 1.)
+            invalid_values = [(float('nan'), .97), (.5, float('inf')), (-.1, .97), (.5, 1.), (.5, .4)] if kind == 'adam' else [
+                float('nan'), float('inf'), -.1]
+            for value in invalid_values:
+                with self.subTest(kind=kind, value=value):
+                    bad = deepcopy(snapshot)
+                    bad['optimizer']['param_groups'][0]['betas' if kind == 'adam' else 'momentum'] = value
+                    with torch.no_grad():
+                        next(model.parameters()).add_(1.)
+                    before = capture_perception_training_state(model, optimizer, scheduler, 1)
+                    with self.assertRaisesRegex(ValueError, 'Invalid cyclic optimizer'):
+                        restore_perception_training_state(bad, model, optimizer, scheduler)
+                    self.assert_training_state_equal(before,
+                        capture_perception_training_state(model, optimizer, scheduler, 1))
+
+            # Optional-inventory absence stays compatible, including scheduled values
+            # different from a fresh scheduler.
+            legacy = deepcopy(snapshot)
+            legacy.pop('optimizer_state_ids')
+            restored, restored_optimizer, restored_scheduler = training_pair(kind)
+            self.assertEqual(restore_perception_training_state(legacy, restored, restored_optimizer, restored_scheduler), 1)
+            self.assert_training_state_equal(snapshot,
+                capture_perception_training_state(restored, restored_optimizer, restored_scheduler, 1))
+            restore_perception_training_state(snapshot, model, optimizer, scheduler)
+            update(model, optimizer, scheduler)
+            update(restored, restored_optimizer, restored_scheduler)
+            self.assert_training_state_equal(capture_perception_training_state(model, optimizer, scheduler, 2),
+                capture_perception_training_state(restored, restored_optimizer, restored_scheduler, 2))
+
+    def test_learning_rate_states_validate_scalars_before_mutation_and_preserve_native_values(self):
+        for scheduled in (False, True):
+            model = TinyPM().eval()
+            optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+            scheduler = (torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                                                            cycle_momentum=False) if scheduled else None)
+            snapshot = capture_perception_training_state(model, optimizer, scheduler, 0)
+            invalid_rates = [True, False, float('nan'), float('inf'), '0.001',
+                             torch.tensor([.001]), torch.tensor(.001 + .1j)]
+            if not scheduled:
+                invalid_rates.append(-.001)
+            corruptions = []
+            for rate in invalid_rates:
+                bad = deepcopy(snapshot)
+                bad['optimizer']['param_groups'][0]['lr'] = rate
+                if scheduled:
+                    bad['scheduler']['_last_lr'] = [rate]
+                corruptions.append(bad)
+            if scheduled:
+                # Boolean False compares equal to 0.0; correspondence alone is insufficient.
+                for last_rates in ([False], [torch.tensor([0.])], [float('nan')], [], None):
+                    bad = deepcopy(snapshot)
+                    bad['optimizer']['param_groups'][0]['lr'] = 0.
+                    bad['scheduler']['_last_lr'] = last_rates
+                    corruptions.append(bad)
+            for index, bad in enumerate(corruptions):
+                with self.subTest(scheduled=scheduled, corruption=index):
+                    with torch.no_grad():
+                        model.logits.add_(1.)
+                    before = capture_perception_training_state(model, optimizer, scheduler, 0)
+                    with self.assertRaises(ValueError):
+                        restore_perception_training_state(bad, model, optimizer, scheduler)
+                    self.assert_training_state_equal(before,
+                        capture_perception_training_state(model, optimizer, scheduler, 0))
+
+            # Zero, NumPy scalar and native scalar-tensor LRs stay loadable.
+            for rate in (0., np.float64(.002), torch.tensor(.003)):
+                valid = deepcopy(snapshot)
+                valid['optimizer']['param_groups'][0]['lr'] = rate
+                if scheduled:
+                    valid['scheduler']['_last_lr'] = [rate]
+                self.assertEqual(restore_perception_training_state(valid, model, optimizer, scheduler), 0)
+                self.assert_training_state_equal(valid,
+                    capture_perception_training_state(model, optimizer, scheduler, 0))
+
+    def test_native_linear_onecycle_terminal_rates_preserve_finite_state_with_valid_betas(self):
+        for maximum_momentum in (.95, .99):
+            model = TinyPM().eval()
+            optimizer = torch.optim.AdamW(model.parameters(), lr=.001, weight_decay=0.)
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=.001, total_steps=10,
+                anneal_strategy='linear', cycle_momentum=True, base_momentum=.85, max_momentum=maximum_momentum)
+            for _ in range(10):
+                optimizer.zero_grad(set_to_none=True)
+                model.logits.sum().mul(0.).backward()
+                optimizer.step()
+                scheduler.step()
+            snapshot = capture_perception_training_state(model, optimizer, scheduler, 10)
+            self.assertLess(snapshot['optimizer']['param_groups'][0]['lr'], 0.)
+            if maximum_momentum == .95:
+                # Torch 1.11 emits a negative final LR; restore it without another update.
+                self.assertEqual(restore_perception_training_state(snapshot, model, optimizer, scheduler), 10)
+                self.assert_training_state_equal(snapshot,
+                    capture_perception_training_state(model, optimizer, scheduler, 10))
+            else:
+                # A near-one maximum extrapolates beta1 beyond its usable native domain.
+                self.assertGreater(snapshot['optimizer']['param_groups'][0]['betas'][0], 1.)
+                with torch.no_grad():
+                    model.logits.add_(1.)
+                before = capture_perception_training_state(model, optimizer, scheduler, 10)
+                with self.assertRaisesRegex(ValueError, 'Invalid cyclic optimizer betas'):
+                    restore_perception_training_state(snapshot, model, optimizer, scheduler)
+                self.assert_training_state_equal(before,
+                    capture_perception_training_state(model, optimizer, scheduler, 10))
+
     def test_initialized_optimizer_inventory_preserves_unused_parameters_and_legacy_v1(self):
         class PartlyUsedPM(TinyPM):
             def __init__(self):

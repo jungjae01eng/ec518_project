@@ -662,6 +662,7 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
                     or (in_fov is not None and type(in_fov) is not bool)
                     or valid != (visible is not None)
                     or (in_fov is None and projection)
+                    or (in_fov is not None and not projection)
                     or (visible is True and (not eligible or in_fov is not True or not projection or not checked))
                     or (visible is False and (not eligible or not projection or (in_fov is not False and not checked)))):
                 raise ValueError('Signal visibility value and evidence disagree')

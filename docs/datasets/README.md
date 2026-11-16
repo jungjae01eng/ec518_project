@@ -68,4 +68,4 @@ Each dataset card provides a representative NumPy loading example. The original 
 
 ## Recreate a release later
 
-Use `av_rig_design/prepare_dataset_release.py --help` from `multitask-data`; provide a fresh output directory, the unchanged canonical source and the reviewed card. A repeatable `--evidence` argument includes external JSON verification reports. Preparation refuses an active writer, occupied lock, unresolved episode, changed checksum or existing output. Cross-filesystem hardlinks fail instead of silently copying large data.
+From the repository root on `master`, run `python -B av_rig_design/prepare_dataset_release.py --help`; provide a fresh output directory, the unchanged canonical source and the reviewed card. A repeatable `--evidence` argument includes external JSON verification reports. Preparation refuses an active writer, occupied lock, unresolved episode, changed checksum or existing output. Cross-filesystem hardlinks fail instead of silently copying large data.

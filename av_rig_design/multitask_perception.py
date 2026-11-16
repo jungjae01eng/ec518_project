@@ -4,6 +4,8 @@ import argparse
 from copy import deepcopy
 import hashlib
 import json
+from math import isfinite
+from numbers import Real
 import os
 from pathlib import Path
 import platform
@@ -283,7 +285,9 @@ def restore_perception_training_state(state, model, optimizer, scheduler, expect
     Validate keys, tensor contracts, update configuration and RNG payloads before
     mutating the live model. Older format-1 snapshots lack the optional initialized
     state inventory: they still load, but selective missing Adam states cannot be
-    detected there. Python/NumPy/provider randomness belongs to the caller.
+    detected there. Finite scheduled LRs retain native terminal values, including
+    negative rates; cyclic beta/momentum coefficients must remain in their native
+    domains. Python/NumPy/provider randomness belongs to the caller.
     """
     required = {'format_version', 'optimizer_steps', 'provenance', 'signature', 'model', 'buffers',
                 'module_modes', 'optimizer', 'scheduler', 'torch_rng', 'cuda_rng'}
@@ -318,6 +322,13 @@ def restore_perception_training_state(state, model, optimizer, scheduler, expect
         if name in state['model'] and not torch.equal(value, state['model'][name]):
             raise ValueError('Conflicting persistent buffer: ' + name)
 
+    def finite_real_scalar(value):
+        # Native optimizers can retain a scalar tensor LR; arrays and booleans are ambiguous.
+        if torch.is_tensor(value):
+            return (value.ndim == 0 and value.dtype != torch.bool and not value.is_complex()
+                    and isfinite(value))
+        return isinstance(value, Real) and not isinstance(value, (bool, np.bool_)) and isfinite(value)
+
     saved_optimizer = state['optimizer']
     current_optimizer = optimizer.state_dict()
     if (not isinstance(saved_optimizer, dict) or set(saved_optimizer) != {'state', 'param_groups'}
@@ -334,16 +345,34 @@ def restore_perception_training_state(state, model, optimizer, scheduler, expect
     parameter_ids, parameter_options = {}, {}
     for saved_group, live_group, current_group in zip(
             saved_optimizer['param_groups'], optimizer.param_groups, current_optimizer['param_groups']):
+        # Native IDs follow the signature's parameter order; moments must keep that mapping.
         if (set(saved_group) != set(current_group)
-                or len(saved_group['params']) != len(live_group['params'])):
+                or saved_group['params'] != current_group['params']):
             raise ValueError('Optimizer parameter groups differ')
         dynamic = {'params', 'lr'}
-        if scheduler is not None and getattr(scheduler, 'cycle_momentum', False):
+        cycle_momentum = scheduler is not None and getattr(scheduler, 'cycle_momentum', False)
+        if cycle_momentum:
             dynamic.update(('betas', 'momentum'))
         if ({key: value for key, value in saved_group.items() if key not in dynamic}
-                != {key: value for key, value in current_group.items() if key not in dynamic}
-                or not np.isfinite(saved_group['lr'])):
+                != {key: value for key, value in current_group.items() if key not in dynamic}):
             raise ValueError('Optimizer group configuration differs')
+        # Schedulers may emit negative terminal rates; preserve finite native values.
+        if (not finite_real_scalar(saved_group['lr'])
+                or (scheduler is None and saved_group['lr'] < 0)):
+            raise ValueError('Invalid optimizer learning rate')
+        # Cycling may change these saved coefficients, but not their native domains.
+        if cycle_momentum:
+            betas = saved_group.get('betas')
+            if 'betas' in saved_group and (not isinstance(betas, (tuple, list)) or len(betas) != 2 or any(
+                    not finite_real_scalar(value) or not 0 <= value < 1 for value in betas)):
+                raise ValueError('Invalid cyclic optimizer betas')
+            # Native OneCycle changes beta1 only; beta2 remains part of the fixed setup.
+            if (type(scheduler) is torch.optim.lr_scheduler.OneCycleLR and 'betas' in saved_group
+                    and betas[1] != current_group['betas'][1]):
+                raise ValueError('Invalid cyclic optimizer beta2 configuration')
+            if 'momentum' in saved_group and (not finite_real_scalar(saved_group['momentum'])
+                                              or saved_group['momentum'] < 0):
+                raise ValueError('Invalid cyclic optimizer momentum')
         for identifier, parameter in zip(saved_group['params'], live_group['params']):
             if identifier in parameter_ids:
                 raise ValueError('Duplicate optimizer parameter identifier')
@@ -385,7 +414,9 @@ def restore_perception_training_state(state, model, optimizer, scheduler, expect
             raise ValueError('Scheduler and completed optimizer steps disagree')
         if state['scheduler'].get('_step_count') != steps + 1:
             raise ValueError('Scheduler internal step counter disagrees')
-        if state['scheduler'].get('_last_lr') != [group['lr'] for group in saved_optimizer['param_groups']]:
+        last_rates = state['scheduler'].get('_last_lr')
+        if (not isinstance(last_rates, list) or any(not finite_real_scalar(value) for value in last_rates)
+                or last_rates != [group['lr'] for group in saved_optimizer['param_groups']]):
             raise ValueError('Optimizer learning rates disagree with the scheduler')
         horizon = state['scheduler'].get('total_steps')
         if horizon is not None and not 0 <= steps <= horizon:
