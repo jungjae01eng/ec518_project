@@ -1,44 +1,105 @@
 # Multi-Task Camera Configuration Design for Autonomous Driving
 
-We extend [DISeR](https://github.com/tzofi/diser) with vehicle BEV segmentation, lane-marking BEV segmentation, and governing traffic-signal recognition. A PPO Camera Designer selects camera rigs in CARLA; a shared Perception Model uses RGB images and camera calibration. The implementation builds on [Cross-View Transformers](https://github.com/bradyz/cross_view_transformers).
+We extend [DISeR](https://github.com/tzofi/diser) to design camera configurations for **vehicle BEV segmentation, lane-marking BEV segmentation, and governing traffic-signal recognition**. A PPO Camera Designer selects camera rigs in CARLA. A shared Perception Model (PM), built on [Cross-View Transformers (CVT)](https://github.com/bradyz/cross_view_transformers), predicts the three tasks from RGB images and camera calibration.
 
-The workflow is: collect labeled scenes → train vehicle-only CVT (Stage 1) → fine-tune the three-task PM (Stage 2) → optimize camera rigs with PPO → compare matched fixed, random, and optimized rigs. These are development workflows; full perception training and final camera-design comparisons remain pending.
+**Workflow.** Collect labeled scenes → pretrain vehicle CVT (Stage 1) → train the three-task PM (Stage 2) → optimize camera rigs with PPO → compare fixed, random, and optimized rigs.
 
-## Repository structure
+**Current status.** Core interfaces and bounded integration tests are verified. Full perception training and final held-out camera-design comparisons remain pending. See [verification](docs/verification.md) for the precise scope.
 
-```text
-av_rig_design/
-  configs/                  Capture, training-data, and camera-design profiles
-  cross_view_transformers/  CVT model and native Stage 1/2 training
-  collect_labels.py         Small labeled CARLA pilot
-  dataset_workflow.py       New collection, resume, status, and verification
-  collect_dataset.sh        Shell entry point for the same collection workflow
-  multitask_perception.py   Three-task PM, losses, and checkpoint handoff
-  shared_experiment.py      Bounded shared A/B camera-design entry point
-tests/                      Offline regression tests
-docs/                       Dataset documentation
-environment.yaml            Python environment specification
-assets/                     Local CARLA and downloaded weights (not committed)
-datasets/                   Local collected data (not committed)
-outputs/                    Run results and checkpoints (not committed)
+**Papers.** [Project proposal](docs/papers/project_proposal.pdf) · [DISeR paper](docs/papers/diser.pdf) · [DISeR citation](docs/papers/diser.bib)
+
+---
+## Architecture and repository structure
+
+| Directory | Responsibility |
+| --- | --- |
+| [`av_rig_design/perception/`](av_rig_design/perception/README.md) | Shared PM, task heads, losses, Stage 1/2 integration |
+| [`av_rig_design/camera_design/`](av_rig_design/camera_design/README.md) | Camera actions, PPO features, rewards |
+| [`av_rig_design/simulation/`](av_rig_design/simulation/README.md) | CARLA, calibration, synchronized capture, annotations |
+| [`av_rig_design/data_collection/`](av_rig_design/data_collection/README.md) | Dataset collection, validation, recovery, releases |
+| [`av_rig_design/pipeline/`](av_rig_design/pipeline/README.md) | Shared PM/PPO execution and checkpoint continuation |
+| [`av_rig_design/evaluation/`](av_rig_design/evaluation/README.md) | Task metrics and controlled rig comparisons |
+| [`av_rig_design/configs/`](av_rig_design/configs/) | Dataset and experiment configurations |
+| [`av_rig_design/cross_view_transformers/`](av_rig_design/cross_view_transformers/README.md) | Adapted CVT implementation and native training entry point |
+| `av_rig_design/stablebaselines3/` | Pinned PPO implementation |
+| [`datasets/`](datasets/README.md) · [`tests/`](tests/README.md) · `outputs/` · `docs/` | Data, regression tests, generated runs, and documentation |
+
+<!-- BEGIN EC518 ARCHITECTURE -->
+```mermaid
+%% Grouped overview. Keep docs/architecture.mmd and folder README copies in sync.
+flowchart TB
+    subgraph DATA["1. DATA COLLECTION"]
+        direction LR
+        SCENES["CARLA scenes<br/>randomized camera rigs"] --> DATASET["Saved datasets<br/>TRAIN / VAL / TEST"]
+    end
+
+    subgraph TRAIN["2. SUPERVISED PERCEPTION TRAINING"]
+        direction LR
+        STAGE1["Stage 1<br/>vehicle BEV CVT"] --> STAGE2["Stage 2<br/>vehicle, lane, signal PM"]
+    end
+
+    subgraph SEARCH["3. CAMERA OPTIMIZATION · PPO ROLLOUT"]
+        direction LR
+        DESIGNER["Camera Designer<br/>PPO proposes a rig"] --> CAPTURE["CARLA<br/>separate DV and TRAIN captures"]
+        CAPTURE --> PREDICT["PM inference<br/>DV RGB + calibration"]
+        PREDICT --> REWARD["DV reward<br/>vehicle / signal / joint"]
+        REWARD -->|rollout rewards| POLICY["PPO update<br/>after rollout"]
+        POLICY -->|next rig| DESIGNER
+        CAPTURE -->|TRAIN inputs + labels| PMUPDATE["Supervised PM update<br/>TRAIN only"]
+        REWARD -->|score before fit| PMUPDATE
+        PMUPDATE -->|new PM weights| PREDICT
+    end
+
+    subgraph EVAL["4. CAMERA-RIG EVALUATION"]
+        direction LR
+        REFERENCE["Fixed / random / selected rigs<br/>matched DV comparison"] -.-> FINAL["Equal PM adaptation + TEST<br/>planned final study"]
+    end
+
+    DATASET -->|TRAIN| STAGE1
+    STAGE2 -->|PM initialization| PREDICT
+    DATASET -.->|held-out TEST| FINAL
+
+    classDef carla fill:#E5EBF0,stroke:#6C7B89,color:#273746,stroke-width:1.5px
+    classDef dataset fill:#D9F0E9,stroke:#147E6A,color:#164F43,stroke-width:1.5px
+    classDef pm fill:#DCEAF9,stroke:#285E98,color:#193E68,stroke-width:1.5px
+    classDef ppo fill:#EAE1F6,stroke:#7447A2,color:#49306D,stroke-width:1.5px
+    classDef metric fill:#FCEACB,stroke:#B6771E,color:#75490F,stroke-width:1.5px
+    classDef pending fill:#F5F6F8,stroke:#808993,color:#444E58,stroke-dasharray:5 4
+
+    class SCENES,CAPTURE carla
+    class DATASET dataset
+    class STAGE1,STAGE2,PREDICT,PMUPDATE pm
+    class DESIGNER,POLICY ppo
+    class REWARD,REFERENCE metric
+    class FINAL pending
+
+    style DATA fill:#F0F9F6,stroke:#147E6A,stroke-width:2px
+    style TRAIN fill:#F0F5FC,stroke:#285E98,stroke-width:2px
+    style SEARCH fill:#F8F3FD,stroke:#7447A2,stroke-width:2px
+    style EVAL fill:#FFFAF0,stroke:#B6771E,stroke-width:2px
 ```
+<!-- END EC518 ARCHITECTURE -->
+
+**Diagram guide.** Green shows datasets, blue shows the PM, purple shows PPO camera optimization, and amber shows evaluation. **DV** means design-validation. DV rewards are computed before each TRAIN-only PM update, while PPO updates after a rollout. Dashed arrows indicate the planned held-out TEST study.
+
+The folder guides highlight their own component in this shared architecture. See the [source guide](av_rig_design/README.md) for compatibility modules and the [change review](docs/change_review.md) for implementation decisions.
 
 ---
 ## I. Setup
 
-### Environment
+The validated development environment is shown below. The Conda installation recipe is provided for new Linux checkouts but has **not** been retested from a clean install.
 
-| Component | Version / Configuration |
-|---|---|
-| Operating system | Ubuntu 24.04 LTS |
+| Component | Validated environment |
+| --- | --- |
+| OS | Ubuntu 24.04 LTS |
 | Python | 3.10.22 |
-| PyTorch | 1.11.0 + CUDA 11.3 |
+| PyTorch | 1.11.0, CUDA 11.3 |
 | CARLA | 0.9.15 |
-| GPU | NVIDIA RTX A2000 12 GB |
-| NVIDIA driver | 595.99.02 |
-| Local Python environment | uv-managed `.venv` |
+| GPU | NVIDIA RTX A2000, 12 GB |
+| Driver | NVIDIA 595.99.02 |
+| Local environment | uv-managed `.venv` |
 
-Tests used the local environment above. For a new Linux x86_64 checkout, the repository provides this Conda setup recipe; creating a fresh environment has not been retested:
+Clone the repository, then **create and activate the Python environment** used to run the project.
 
 ```bash
 git clone https://github.com/jungjae01eng/ec518_project.git
@@ -48,213 +109,185 @@ conda activate ec518
 python -m pip install --no-deps -r av_rig_design/requirements-baseline.lock.txt
 ```
 
-On the existing development machine, use `source .venv/bin/activate` instead. Check the active environment before running the commands below:
+The Conda commands create and activate the `ec518` environment. The final command installs pinned Python packages without automatically installing additional dependencies (`--no-deps`).
+
+On the development machine, activate `.venv` instead. Check required imports before running a workflow.
 
 ```bash
-python -c "import carla, cv2, gym, torch, torchvision; print('Imports OK')"
-python -c "import pytorch_lightning, torchmetrics; from torch.utils.tensorboard import SummaryWriter; print('Training imports OK')"
+source .venv/bin/activate  # Existing development machine only
+python -c "import carla, cv2, gym, torch, torchvision, pytorch_lightning, torchmetrics; print('Imports OK')"
 ```
 
-The pinned pip 24.0 handles Lightning 1.6.2 metadata. Local CARLA rendering needs working NVIDIA/Vulkan drivers and enough free GPU and host memory; offline training needs no CARLA server.
+| Asset | Local destination | Used for |
+| --- | --- | --- |
+| [CARLA 0.9.15](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) | `assets/carla/0.9.15/` | Simulation and data collection |
+| [CVT vehicle weights](https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt) | `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt` | Vehicle-only baseline |
+| ImageNet EfficientNet weights | Automatically cached under `TORCH_HOME` | Stage 1 initialization |
 
-Download and place:
-
-- [CARLA 0.9.15](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) at `assets/carla/0.9.15/`.
-- [CVT vehicle checkpoint](https://www.cs.utexas.edu/~bzhou/cvt/cvt_nuscenes_vehicles_50k.ckpt) at `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt` **for the vehicle-only baseline**. Stage 1 instead initializes the EfficientNet backbone from ImageNet weights.
-
-EfficientNet weights download on first use and are cached under `TORCH_HOME`; the training commands below use `.cache/torch`. The nuScenes dataset is not required.
-
-Run the following commands from the repository root, unless noted.
+A working NVIDIA/Vulkan installation is required for CARLA rendering. Run commands from the repository root with the environment activated, unless noted. Replace placeholders such as `<NAME>`, `<RUN_ID>`, and `<RUN_SETTINGS>` with your own values. Other paths follow the repository defaults.
 
 ---
-## II. Start CARLA
+## II. Start CARLA (optional)
 
-Manual startup is for the pilot and vehicle baseline. Automated dataset collection starts and stops its own server; stop manual instances before using it. Use an exclusively allocated GPU/server for live work.
-
-**Terminal 1, for the pilot or baseline:**
+**Manual startup** is needed for the vehicle-only baseline. The dataset collector starts its own CARLA server, so skip this step for collection and stop any manually started server before running the collector.
 
 ```bash
+# Terminal 1
 cd assets/carla/0.9.15
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json \
   ./CarlaUE4.sh -RenderOffScreen -quality-level=Low \
   -ResX=320 -ResY=180 -nosound -unattended -carla-rpc-port=2000
 ```
 
-The Vulkan driver path depends on the local system. The pilot and baseline use port 2000; managed collection defaults to ports 2040–2042. Camera-design execution needs a separately allocated server, for example the same startup command with `-carla-rpc-port=2060`.
+The Vulkan ICD path depends on your machine. The vehicle baseline uses port `2000`, managed collection reserves `2040–2042`, and camera-design runs need a separate server and ports.
 
 ---
-## III. Capture a small labeled pilot
+## III. Collect the three-task dataset
 
-**Terminal 2, from the repository root with the environment activated:**
+Each sample is one synchronized scene with **1–6 cameras**, RGB and calibration, and vehicle, lane, and signal targets. Scene approaches and randomized rig configurations are specified by the [collection configuration](av_rig_design/configs/multitask_dataset.yaml) and [reviewed references](av_rig_design/configs/multitask_reference/README.md).
 
-```bash
-python assets/carla/0.9.15/PythonAPI/util/config.py --map Town01
-python -B av_rig_design/collect_labels.py \
-  av_rig_design/configs/multitask_labels.yaml --validate-config
-python -B av_rig_design/collect_labels.py \
-  av_rig_design/configs/multitask_labels.yaml \
-  --output=outputs/multitask_labels/pilot
-```
+| Split | CARLA map | Target scenes |
+| --- | --- | ---: |
+| TRAIN | `Town03_Opt` | 25,000 |
+| Validation | `Town05_Opt` | 1,500 |
+| Held-out TEST | `Town04_Opt` | 1,500 |
 
-`--validate-config` checks the capture configuration without taking samples. Inspect saved RGB images and vehicle/lane/signal labels before using the pilot for development.
-
----
-## IV. Collect the three-task dataset
-
-One **sample** is one synchronized scene and camera rig with **1–6 RGB images**, calibration, vehicle BEV labels, partial lane-marking BEV labels, and governing-signal labels with validity and visibility metadata. Sample counts and RGB-image counts differ. Only RGB and calibration enter PM inference; unknown lane cells are masked, and eligible invisible signals remain included.
-
-The default [collection configuration](av_rig_design/configs/multitask_dataset.yaml) targets **25,000 TRAIN** samples in Town03_Opt, **1,500 validation** in Town05_Opt, and **1,500 TEST** in Town04_Opt. The bundled [reviewed reference assets](av_rig_design/configs/multitask_reference/README.md) cover 8/4/4 fixed approaches. No existing data, manifests, checkpoint, or collection history is required. Changing maps or anchors requires a matching geometry review.
-
-**Start a new dataset**, from this repository root with manual CARLA instances stopped:
+**Start a new collection.** Replace `<NAME>` with a unique folder name, such as `experiment_01`. The commands below reuse `$DATASET`, which points to that directory. Run them in the same terminal, or set `DATASET` again after opening a new shell. Keep ports `2040–2042` free.
 
 ```bash
 export EC518_CARLA_ROOT="$PWD/assets/carla/0.9.15"
-DATASET="$PWD/datasets/my_multitask_dataset"
-OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
+DATASET="$PWD/datasets/<NAME>"
+OMP_NUM_THREADS=2 python -B -m av_rig_design.data_collection.workflow \
   --config av_rig_design/configs/multitask_dataset.yaml \
-  --output "$DATASET" --port 2040 --new --gdb
+  --output "$DATASET" --port 2040 --new
 ```
 
-This initializes three manifests and independent split recovery states, then collects each split serially. `--new` refuses populated destinations and symlinks. Add `--initialize-only` to create and inspect the empty structure without starting CARLA; afterwards use `--resume`. Collection starts no model training. `--gdb` is optional and requires system GDB; matching CARLA debug symbols make native backtraces readable.
-
-**Resume an interrupted dataset**, using its existing output directory:
+**Resume an existing collection.** Set `DATASET` to its original directory, using the existing folder name in place of `<NAME>`. Do not resume from a published dataset snapshot. Recovery retains saved seeds, sample IDs, and failure counters.
 
 ```bash
-OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
-  --output "$DATASET" --resume --gdb
+OMP_NUM_THREADS=2 python -B -m av_rig_design.data_collection.workflow \
+  --output "$DATASET" --resume
 ```
 
-Resume uses the saved configuration, port, catalogs, reviews, sample IDs, seeds, and recovery counters. Conflicting configuration/port overrides are rejected. Ctrl+C requests cleanup and preserves admitted samples. An uncleared episode, exhausted recovery budget, or scientific/I/O/cleanup failure requires inspecting the saved state and logs before retrying; do not delete data or reset counters. Seeds preserve sampling inputs, not identical rendered pixels across server episodes.
-
-**Check progress** without CARLA, including while collection is running:
+**Inspect progress and verify data.** Status works while collecting. Run verification after stopping the collector.
 
 ```bash
-python -B av_rig_design/dataset_workflow.py --output "$DATASET" --status
-```
-
-Status reports admitted samples, RGB-image counts, targets, next sample IDs, and recovery state. Manifests are flushed every 25 admissions and at clean exit, so counts can briefly lag committed files. Logs are under `$DATASET/collection-logs/<split>-<run>/episode-*/`, including `worker.log`, `native.log`, and recovery records.
-
-**Verify after stopping collection**, without CARLA or a GPU:
-
-```bash
-OMP_NUM_THREADS=2 python -B av_rig_design/dataset_workflow.py \
+python -B -m av_rig_design.data_collection.workflow \
+  --output "$DATASET" --status
+OMP_NUM_THREADS=2 python -B -m av_rig_design.data_collection.workflow \
   --output "$DATASET" --verify
 ```
 
-Require `complete: true` for all three splits. Verification checks saved payloads, calibration, labels, frames, and provenance; partial datasets produce reports but exit nonzero. Reports are saved in `<split>/verification.json`, with existing reports backed up first. An unclosed episode must be resolved before verification.
-
-| Collection option | Purpose |
+| Option | Use |
 | --- | --- |
-| `--output` | Required new or existing dataset directory. |
-| `--config` | New-dataset YAML; defaults to the bundled configuration. Set targets and seeds there. |
-| `--port` | New RPC port, default 2040; reserve the following two ports as well. Saved for resume. |
-| `--carla-root` / `EC518_CARLA_ROOT` | CARLA installation; the flag takes precedence. Defaults to `assets/carla/0.9.15/`. |
-| `--batch-size` | Captures per owned server episode, 1–500; default 500. |
-| `--gdb` | Optional native crash tracing. |
-| `OMP_NUM_THREADS` | Optional CPU thread limit; examples use 2. |
-| `VK_ICD_FILENAMES` | Optional Vulkan ICD override; otherwise managed startup uses the tested Linux NVIDIA path. |
+| `--new` / `--resume` | Create a fresh collection or continue the same dataset |
+| `--initialize-only` | Create an empty collection structure without launching CARLA |
+| `--output` | Dataset root. The default for new runs is `datasets/ec518_multitask/` |
+| `--port` | RPC base port for new collection. Three consecutive ports are reserved |
+| `--batch-size` | Samples per CARLA episode, default `500` |
+| `--gdb` | Optional native crash tracing |
 
-The [shell launcher](av_rig_design/collect_dataset.sh) forwards the same arguments. It defaults to `.venv/bin/python`; with Conda, select the active interpreter explicitly:
-
-```bash
-EC518_PYTHON="$(command -v python)" bash av_rig_design/collect_dataset.sh \
-  --output "$DATASET" --resume --gdb
-```
-
-Legacy collection recovery state is recognized without resetting its counters. Use the original raw collection root for resume; published dataset releases are training inputs, not collection roots. See [dataset cards and manual release instructions](docs/datasets/README.md).
+`--verify` returns a nonzero exit code for an incomplete dataset, even when its admitted samples pass inspection. Do not clear recovery records or overwrite existing samples to force a resume. CARLA has a known native Vulkan shutdown fault, so unattended restart reliability remains unverified. See the [collection guide](av_rig_design/data_collection/README.md) and [dataset guide](datasets/README.md) for sampling, labels, verification, and recovery details.
 
 ---
-## V. Train the Perception Model
+## IV. Train the Perception Model
 
-Training reads saved data, requires CUDA, and does **not** require CARLA. Set `EC518_DATA_ROOT` to a verified complete dataset. The production profiles reject incomplete datasets.
+Training reads a **complete, verified dataset** and requires CUDA, but not CARLA. Stage 1 trains vehicle BEV prediction. Stage 2 initializes from Stage 1 and adds lane-marking and signal supervision.
 
-**Stage 1: vehicle BEV pretraining**
+**Stage 1. Vehicle BEV pretraining**
+
+Use the same `<NAME>` selected for collection, or specify another complete, verified three-task dataset.
 
 ```bash
-export PYTHONPATH="$PWD/av_rig_design:$PWD/av_rig_design/cross_view_transformers"
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
 export TORCH_HOME="$PWD/.cache/torch"
-export EC518_DATA_ROOT="$PWD/datasets/my_multitask_dataset"
-export EC518_TRAIN_OUT="$PWD/outputs/stage1"
-mkdir -p "$EC518_TRAIN_OUT"
+export EC518_DATA_ROOT="$PWD/datasets/<NAME>"
 python -B av_rig_design/cross_view_transformers/scripts/train.py \
   +experiment=cvt_ec518_stage1
 ```
 
-**Stage 2: three-task fine-tuning**, after validating a Stage 1 checkpoint:
+**Stage 2. Three-task training**
+
+Replace `<RUN_ID>` with the Stage 1 run directory containing the checkpoint.
 
 ```bash
-export EC518_STAGE1_CHECKPOINT="/absolute/path/to/stage1/<run-id>/checkpoints/model.ckpt"
-export EC518_STAGE2_OUT="$PWD/outputs/stage2"
-mkdir -p "$EC518_STAGE2_OUT"
+# Keep the exports above in the same shell.
+export EC518_STAGE1_CHECKPOINT="$PWD/outputs/training/stage1/<RUN_ID>/checkpoints/model.ckpt"
 python -B av_rig_design/cross_view_transformers/scripts/train.py \
   +experiment=cvt_ec518_stage2
 ```
 
-Use the **same training samples** in both stages. Stage 2 adds lane and signal supervision. Unknown lane cells and confirmed signal absence are masked; eligible red/yellow/green signals remain supervised even when invisible or their visibility is unknown. Variable camera counts currently require batch size 1. The Stage 1 and Stage 2 commands are prepared workflows, **not verified production runs**.
+Use the same TRAIN samples for both stages. Unknown lane cells and confirmed signal absence are masked. Eligible signal labels remain supervised even when the signal is not visible. Variable camera counts currently require batch size `1`.
 
-To inspect a profile without training, append `--cfg job --resolve`. To resume, append `experiment.resume_checkpoint=/absolute/path/to/full-training.ckpt` to the appropriate stage command, keeping its original training configuration.
+| Operation | Command addition |
+| --- | --- |
+| Inspect a training configuration | `--cfg job --resolve` |
+| Resume full training state | `experiment.resume_checkpoint=/absolute/path/to/<CHECKPOINT>.ckpt` |
+| Choose an explicit run ID | `experiment.uuid=<RUN_ID>` |
 
-New native checkpoints record versioned optimizer parameter identity and initialized-state inventory. Resume checks names, ordering, groups, tensor contracts, Adam moments, optimizer options, and scheduler consistency before loading state. Legitimately unused parameters may have no optimizer state.
-
-Older checkpoints without this metadata require an independently verified original parameter mapping and initialized-state inventory. For exact continuation, supply a trusted JSON attestation with `+experiment.legacy_optimizer_attestation=/absolute/path/to/verified-attestation.json`. Its [schema and validation](av_rig_design/cross_view_transformers/cross_view_transformer/model/model_module.py) bind the mapping to the checkpoint's SHA-256 and record original-source verification and provenance. The declaration is trusted evidence, not something to generate by guessing from the current model, numeric IDs, or tensor shapes. Missing or incompatible evidence stops full-state resume. Existing checkpoint files are never rewritten; weights-only loading and Stage 1 → Stage 2 transfer remain available.
+Training outputs go to `outputs/training/stage1/` and `outputs/training/stage2/`, with unique Eastern Time run names. Resumption creates a **new run** and leaves the input checkpoint unchanged. Legacy full-state checkpoints require separately verified optimizer-state attestation. See the [perception guide](av_rig_design/perception/README.md) and [output conventions](docs/output_conventions.md).
 
 ---
-## VI. Camera design
+## V. Camera design
 
-**Vehicle-only DISeR-style baseline** (requires the local CARLA server):
+**Vehicle-only DISeR-style baseline.** Requires a running CARLA server on port `2000`.
 
 ```bash
-OMP_NUM_THREADS=2 python -B av_rig_design/env.py \
+OMP_NUM_THREADS=2 python -B -m av_rig_design.pipeline.vehicle_baseline \
   av_rig_design/configs/vehicle_baseline_224x400.yaml
 ```
 
-This runs a bounded six-decision vehicle-only PPO episode. Choose a fresh `log_dir` in the configuration for each run.
-
-**Check three-task Experiment A/B configurations** (no CARLA or training):
+**Inspect Experiment A/B configurations.** These commands **do not run PPO**.
 
 ```bash
-python -B av_rig_design/shared_experiment.py \
+python -B -m av_rig_design.pipeline.experiment \
   av_rig_design/configs/shared_experiment_a.yaml --objective joint
-python -B av_rig_design/shared_experiment.py \
+python -B -m av_rig_design.pipeline.experiment \
   av_rig_design/configs/shared_experiment_b.yaml --objective signal
 ```
 
-Experiment A has one placement decision and permits up to one camera; Experiment B has six decisions and permits up to six. The presence action can leave a rig empty. Both accept `vehicle`, `signal`, and `joint`. **These commands validate configurations; they do not launch the three-task PPO experiments.**
+| Profile | Camera decisions | Supported objectives |
+| --- | ---: | --- |
+| Experiment A | 1, up to one camera | `vehicle`, `signal`, `joint` |
+| Experiment B | 6, up to six cameras | `vehicle`, `signal`, `joint` |
 
-For a bounded development run, prepare a settings JSON declaring the trained Stage 2 PM, its retained Stage 1 policy initializer, TRAIN/design-validation scene panels, annotation mode, devices, update budget, fresh output directory, and exclusive server ownership. Paths must be absolute; `resume` is null for a new run or the prior paired checkpoint directory. The required fields and validation are in [load_run_settings](av_rig_design/shared_experiment.py); [runner tests](tests/test_shared_experiment.py) include a small fixture example. Canonical mode requires an explicitly reviewed artifact; collection does not create that contract automatically.
-
-Check those inputs on CPU without simulator RPC:
-
-```bash
-python -B av_rig_design/shared_experiment.py \
-  av_rig_design/configs/shared_experiment_b.yaml --objective joint \
-  --run-settings=/absolute/path/run-settings.json
-```
-
-After allocating the server declared in the settings (outside collection ports 2040–2042), execute the bounded run:
+**Run a bounded three-task experiment.** Replace `<RUN_SETTINGS>` with the name of your settings JSON file and update the absolute directory path. The file must specify PM and policy checkpoints, TRAIN and DV panels, devices, budget, a fresh output directory, and an exclusive CARLA server. See [`load_run_settings`](av_rig_design/pipeline/experiment.py) and the [runner tests](tests/pipeline/test_experiment.py) for its required schema.
 
 ```bash
-OMP_NUM_THREADS=2 python -B av_rig_design/shared_experiment.py \
+# Validate settings without simulator RPC.
+python -B -m av_rig_design.pipeline.experiment \
   av_rig_design/configs/shared_experiment_b.yaml --objective joint \
-  --run-settings=/absolute/path/run-settings.json --execute
+  --run-settings="/absolute/path/to/<RUN_SETTINGS>.json"
+
+# Execute only after allocating the server specified in those settings.
+OMP_NUM_THREADS=2 python -B -m av_rig_design.pipeline.experiment \
+  av_rig_design/configs/shared_experiment_b.yaml --objective joint \
+  --run-settings="/absolute/path/to/<RUN_SETTINGS>.json" --execute
 ```
 
-The runner uses that existing server and saves paired policy/PM checkpoints plus a transition ledger under the declared output. For continuation, use a new output directory and the prior checkpoint as `resume`; increase cumulative `stop_timesteps` within the unchanged PM horizon and profile budget, keeping the original chunk size, PM schedule, profile, and input identities. Research comparisons require a useful common PM initializer. This entry point does not perform final rig selection, equal adaptation, or TEST evaluation.
+The runner saves paired PPO/PM checkpoints and a transition ledger. For continuation, supply the prior paired checkpoint and a fresh output directory. The [pipeline guide](av_rig_design/pipeline/README.md) explains the sequence and resume contract.
+
+**Comparisons.** [`evaluation/references.py`](av_rig_design/evaluation/references.py) supports matched DV scoring of fixed, random, and supplied rigs. Final equal-adaptation comparisons and held-out TEST evaluation remain to be completed. See the [evaluation guide](av_rig_design/evaluation/README.md).
 
 ---
-## VII. Tests
+## VI. Tests
 
-The default regression suite uses CPU fixtures and requires no CARLA server. CUDA operator tests are opt-in and require a coordinated GPU window:
+The default suite uses CPU fixtures and requires no CARLA server. The CUDA operator checks are opt-in.
 
 ```bash
 OMP_NUM_THREADS=2 EC518_RUN_CUDA_TESTS=0 CUDA_VISIBLE_DEVICES='' \
   python -B -m unittest discover -s tests -v
 ```
 
+See [`tests/README.md`](tests/README.md) for individual categories and prerequisites.
+
 ## Repository notes
 
-- `master`: dataset collection/recovery, shared perception, PPO, training, and evaluation.
-- `multitask-data`: collection development branch; a separate worktree is not required.
-- `diser-repro`: independent vehicle-only DISeR reconstruction.
+| Reference | Purpose |
+| --- | --- |
+| [`docs/verification.md`](docs/verification.md) | Verified functionality and unresolved limits |
+| [`docs/change_review.md`](docs/change_review.md) | Major changes compared with the imported DISeR baseline |
+| [`docs/output_conventions.md`](docs/output_conventions.md) | Run directories, Eastern Time naming, and retention |
+| [`datasets/README.md`](datasets/README.md) | Dataset layouts, loading, and release procedures |
 
-Main code is in `av_rig_design/`; tests are in `tests/`. Local `assets/`, `datasets/`, and `outputs/` are not committed to Git. The [reference collection notes](av_rig_design/configs/multitask_reference/README.md) describe the shipped geometry assets; [dataset documentation](docs/datasets/README.md) covers manual releases.
+`master` is the active development branch. `diser-repro` retains the independent vehicle-only reconstruction. Local CARLA assets, dataset payloads, checkpoints, and generated outputs are not committed to Git.

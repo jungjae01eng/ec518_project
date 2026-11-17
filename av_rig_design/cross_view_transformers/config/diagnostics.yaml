@@ -1,0 +1,14 @@
+# Output defaults for inherited CVT inspection commands; data/model options stay explicit.
+defaults:
+  - config
+  - _self_
+
+hydra:
+  callbacks:
+    native_output:
+      # These commands read checkpoint_path; it is not a checkpoint destination.
+      validate_checkpoints: false
+
+experiment:
+  save_dir: ${ec518_output_root:diagnostics}
+  uuid: ${ec518_run_id:cvt-inspection}

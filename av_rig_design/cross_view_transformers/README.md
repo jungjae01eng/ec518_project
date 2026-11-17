@@ -1,5 +1,7 @@
 # <div align="center">**Cross View Transformers**</div>
 
+This is the vendored upstream reference. For the EC518 environment, CARLA datasets and Stage 1/2 commands, use the [project README](../../README.md). The [perception guide](../perception/README.md) describes the local model and continuation contracts. The demos and setup below describe the original CVT project. Local training and inspection commands follow the [EC518 output conventions](../../docs/output_conventions.md).
+
 
 ------------------
 
@@ -9,9 +11,9 @@
 
 This repository contains the source code and data for our paper:
 
-> [**Cross-view Transformers for real-time Map-view Semantic Segmentation**](http://www.philkr.net/media/zhou2022crossview.pdf)  
+> [**Cross-view Transformers for real-time Map-view Semantic Segmentation**](https://openaccess.thecvf.com/content/CVPR2022/html/Zhou_Cross-View_Transformers_for_Real-Time_Map-View_Semantic_Segmentation_CVPR_2022_paper.html)<br>
 > [Brady Zhou](https://www.bradyzhou.com/), [Philipp Kr&auml;henb&uuml;hl](http://www.philkr.net/)  
-> [*CVPR 2022*](https://cvpr2022.thecvf.com/)
+> [*CVPR 2022*](https://openaccess.thecvf.com/CVPR2022?day=all)
 
 ## <div align="center">**Demos**</div>
 
@@ -111,19 +113,7 @@ python3 scripts/view_data.py \
 
 # <div align="center">**Training**</div>
 
-<div align="center">
-<a href="https://www.pytorchlightning.ai">
-<img src="https://raw.githubusercontent.com/PyTorchLightning/pytorch-lightning/master/docs/source/_static/images/logo.png" width="25%">
-</a>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-<a href="https://wandb.ai/site">
-<img src="https://raw.githubusercontent.com/wandb/client/master/.github/wb-logo-lightbg.png" width="25%">
-</a>
-&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-<a href="https://hydra.cc">
-<img src="https://raw.githubusercontent.com/facebookresearch/hydra/master/website/static/img/Hydra-Readme-logo2.svg" width="15%">
-</a>
-</div>
+Upstream training uses [PyTorch Lightning](https://github.com/Lightning-AI/pytorch-lightning/tree/1.6.2), [Weights & Biases](https://wandb.ai/site) and [Hydra](https://hydra.cc).
 
 <br>
 
@@ -134,7 +124,7 @@ To train a model,
 
 ```bash
 python3 scripts/train.py \
-  +experiment=cvt_nuscenes_vehicle
+  +experiment=cvt_nuscenes_vehicle \
   data.dataset_dir=/media/datasets/nuscenes \
   data.labels_dir=/media/datasets/cvt_labels_nuscenes
 ```

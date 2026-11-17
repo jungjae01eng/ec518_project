@@ -1,10 +1,18 @@
+# Resolve bundled imports and configuration relative to this checkout, not the launch CWD.
+from pathlib import Path
+import sys
+
+PROJECT = Path(__file__).resolve().parents[3]
+for directory in (PROJECT, PROJECT / 'av_rig_design/cross_view_transformers'):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
 import torch
 import json
 import hydra
 import cv2
 import numpy as np
 
-from pathlib import Path
 from tqdm import tqdm
 
 from cross_view_transformer.data.transforms import LoadDataTransform
@@ -26,7 +34,7 @@ def setup(cfg):
     # cfg.loader.persistent_workers = False
 
 
-@hydra.main(config_path=Path.cwd() / 'config', config_name='config.yaml')
+@hydra.main(config_path=str(Path(__file__).resolve().parents[1] / 'config'), config_name='diagnostics')
 def main(cfg):
     """
     Creates the following dataset structure

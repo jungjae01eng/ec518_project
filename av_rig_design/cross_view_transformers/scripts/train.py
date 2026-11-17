@@ -2,6 +2,16 @@ import os
 from pathlib import Path
 import hashlib
 from numbers import Integral
+import sys
+
+# Resolve canonical research modules with the original direct-script PYTHONPATH.
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+import av_rig_design
+from av_rig_design.output_paths import register_hydra_resolvers
+
+register_hydra_resolvers()
 
 import logging
 import pytorch_lightning as pl
@@ -14,7 +24,7 @@ from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
 from cross_view_transformer.common import setup_config, setup_experiment
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
-from cross_view_transformer.model.model_module import (
+from cross_view_transformer.model.native_checkpoint import (
     read_legacy_optimizer_attestation, validate_native_checkpoint,
 )
 
@@ -36,6 +46,11 @@ def _training_configuration(cfg):
     """Keep scientific/training settings fixed while allowing new output paths."""
     values = OmegaConf.to_container(cfg, resolve=True)
     critical = {key: values[key] for key in ('model', 'loss', 'optimizer', 'scheduler', 'data', 'loader')}
+    # These exact aliases keep the existing checkpoint identity; all arguments stay strict.
+    if critical['model'].get('_target_') == 'av_rig_design.perception.cvt.build_multitask_from_stage1':
+        critical['model']['_target_'] = 'multitask_perception.build_multitask_from_stage1'
+    if critical['loss'].get('_target_') == 'av_rig_design.perception.losses.MultiTaskLoss':
+        critical['loss']['_target_'] = 'multitask_perception.MultiTaskLoss'
     # Worktree aliases may resolve to the same immutable dataset or Stage 1 asset.
     for key in ('dataset_dir', 'labels_dir', 'val_dir', 'test_dir'):
         if critical['data'].get(key):
@@ -144,24 +159,22 @@ def main(cfg):
 
     pl.seed_everything(cfg.experiment.seed, workers=True)
 
-    Path(cfg.experiment.save_dir).mkdir(exist_ok=True, parents=False)
-
     # Create and load model/data
     model_module, data_module, viz_fn = setup_experiment(cfg)
 
-    # Loggers and callbacks
+    # Loggers and callbacks share the run reserved before Hydra started writing.
+    run_directory = Path(cfg.experiment.save_dir) / cfg.experiment.uuid
     if cfg.experiment.get('logger') == 'tensorboard':
         logger = pl.loggers.TensorBoardLogger(cfg.experiment.save_dir,
-                                            name=cfg.experiment.project,
+                                            name='',
                                             version=cfg.experiment.uuid)
     else:
         logger = pl.loggers.WandbLogger(project=cfg.experiment.project,
-                                       save_dir=cfg.experiment.save_dir,
+                                       save_dir=str(run_directory),
                                        id=cfg.experiment.uuid)
 
     dirpath = cfg.experiment.checkpoint_path
-    if not os.path.exists(dirpath):
-        os.makedirs(dirpath)
+    Path(dirpath).mkdir(parents=True, exist_ok=False)
 
     callbacks = [
         LearningRateMonitor(logging_interval='epoch'),

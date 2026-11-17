@@ -1,5 +1,13 @@
-import os
+# Resolve bundled imports and configuration relative to this checkout, not the launch CWD.
 from pathlib import Path
+import sys
+
+PROJECT = Path(__file__).resolve().parents[3]
+for directory in (PROJECT, PROJECT / 'av_rig_design/cross_view_transformers'):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
+import os
 
 import logging
 import pytorch_lightning as pl
@@ -9,13 +17,11 @@ import numpy as np
 import torch
 import time
 import imageio
-import ipywidgets as widgets
 
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
 from cross_view_transformer.common import setup_config, setup_experiment, load_backbone
-from cross_view_transformer.callbacks.gitdiff_callback import GitDiffCallback
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
 from cross_view_transformer.metrics import IoUMetric
 
@@ -27,8 +33,8 @@ import matplotlib.patches as mpatches
 
 log = logging.getLogger(__name__)
 
-CONFIG_PATH = Path.cwd() / 'config'
-CONFIG_NAME = 'config.yaml'
+CONFIG_PATH = str(Path(__file__).resolve().parents[1] / 'config')
+CONFIG_NAME = 'evaluation'
 
 def gen_dx_bx(xbound, ybound, zbound):
     dx = torch.Tensor([row[2] for row in [xbound, ybound, zbound]])
@@ -150,7 +156,7 @@ def main(cfg):
                 plt.ylim((0, out.shape[3]))
                 add_ego(bx, dx)
 
-                imname = f'/var/job/998e58/scratch/zfs/cross_view_transformers/eval{i:06}_{si:03}.jpg'
+                imname = Path(cfg.experiment.save_dir) / cfg.experiment.uuid / f'eval{i:06}_{si:03}.jpg'
                 print('saving', imname)
                 plt.savefig(imname)
                 counter += 1

@@ -7,10 +7,16 @@ defaults:
 
 visualization: null
 
+# Keep the resolved configuration and logs beside this run's checkpoints.
+hydra:
+  run:
+    dir: ${experiment.save_dir}/${experiment.uuid}
+
 experiment:
   project: ec518_stage1_vehicle
+  uuid: ${ec518_run_id:vehicle-bev}
   logger: tensorboard
-  save_dir: ${oc.env:EC518_TRAIN_OUT}
+  save_dir: ${oc.env:EC518_TRAIN_OUT,${ec518_output_root:training/stage1}}
   checkpoint_path: ${experiment.save_dir}/${experiment.uuid}/checkpoints
   seed: 2022
 

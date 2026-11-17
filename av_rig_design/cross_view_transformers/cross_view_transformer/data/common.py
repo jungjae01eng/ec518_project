@@ -88,9 +88,13 @@ if __name__ == '__main__':
 
     x_encoded = encode(x)
     x_img = Image.fromarray(x_encoded)
-    x_img.save('tmp.png')
-    x_loaded = Image.open('tmp.png')
-    x_decoded = 255 * decode(x_loaded, 12)
-    x_decoded = x_decoded[..., :n]
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix='cvt-codec-') as directory:
+        path = Path(directory) / 'sample.png'
+        x_img.save(path)
+        with Image.open(path) as loaded:
+            x_decoded = 255 * decode(loaded, 12)
+        x_decoded = x_decoded[..., :n]
 
     print(abs(x_decoded - x).max())

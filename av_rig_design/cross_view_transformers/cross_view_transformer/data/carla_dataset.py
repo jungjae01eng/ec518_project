@@ -507,9 +507,6 @@ class CarlaBEV2(CarlaBEV):
                                         pts_occlusion_filter=self.pts_occlusion_filter,
                                         random_angle=random_angle)
 
-        cv2.imwrite("binimg.png", np.array(binimg[0])*255.0)
-        cv2.imwrite("sample.png", np.moveaxis(np.array(sample['image'][0]),0,2)*255.0)
-
         data = Sample(
                 view=self.view,
                 bev=binimg,

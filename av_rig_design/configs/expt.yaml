@@ -1,5 +1,5 @@
 TEST_MODE: 3
-log_dir: "models/expt_b"
+log_dir: null
 ckpt_path: "model.ckpt"
 UPDATE: True
 SCALE: 1

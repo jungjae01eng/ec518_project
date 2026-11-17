@@ -16,5 +16,5 @@ cd -- "$EC518_WORKTREE_ROOT"
 ulimit -c 0
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 exec "$EC518_COLLECTION_PYTHON" -B -u \
-  "$EC518_WORKTREE_ROOT/av_rig_design/dataset_workflow.py" \
+  -m av_rig_design.data_collection.workflow \
   --carla-root "$EC518_COLLECTION_CARLA" "$@"

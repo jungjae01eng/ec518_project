@@ -1,0 +1,38 @@
+%% Canonical README diagram. Run python docs/update_architecture.py --write after editing.
+flowchart TB
+    SIM["CARLA scenes and labels"]
+    DATA["Dataset collection<br/>saved TRAIN / VAL / TEST"]
+    STAGES["Supervised training<br/>Stage 1 vehicle CVT → Stage 2 three-task PM"]
+    PM["PM inference<br/>RGB + calibration → vehicle / lane / signal"]
+    CD["Camera Designer<br/>camera rig actions"]
+    LOOP["Shared execution<br/>separate DV then TRAIN captures"]
+    SCORE["Frozen DV scoring<br/>vehicle / signal / joint reward"]
+    FIT["TRAIN-only PM updates<br/>all three supervised losses"]
+    PPO["PPO policy updates<br/>after a completed rollout"]
+    EVAL["Held-fixed DV comparisons<br/>fixed / random / supplied rigs"]
+    FINAL["Common-initializer adaptation → TEST<br/>pending research workflow"]
+
+    SIM --> DATA
+    DATA -->|TRAIN only| STAGES
+    STAGES -->|initial weights| PM
+    CD -->|rig| LOOP
+    LOOP -->|apply rig and capture| SIM
+    SIM -->|RGB, calibration and separate targets| LOOP
+    LOOP -->|DV RGB and calibration| PM
+    PM -->|DV predictions| SCORE
+    LOOP -->|DV targets| SCORE
+    SCORE -->|reward, then fit| FIT
+    LOOP -->|TRAIN inputs and targets| FIT
+    FIT -->|updated PM weights| PM
+    FIT -->|rewarded transitions| PPO
+    PPO -->|updated policy| CD
+    LOOP -->|next DV RGB + calibration| CD
+    PM -->|frozen predictions| EVAL
+    EVAL -. selected rig .-> FINAL
+    STAGES -. common initializer .-> FINAL
+    DATA -. held-out TEST .-> FINAL
+
+    classDef default fill:#edf0f3,stroke:#8a929b,color:#35404c
+    classDef focus fill:#173e68,stroke:#0d2947,color:#ffffff
+    classDef pending fill:#edf0f3,stroke:#8a929b,color:#35404c,stroke-dasharray:5 4
+    class FINAL pending

@@ -297,18 +297,8 @@ def get_batch_iou(preds, binimgs, i):
     """
     with torch.no_grad():
         pred = (preds > 0)
-        #print(torch.unique(pred))
-        binimg = np.array(np.rollaxis(pred.detach().cpu().numpy(), 0, 3) * 255).squeeze()
-        binimg = Image.fromarray(binimg.astype('uint8'), 'L')
-        binimg.save("preds_before_{}.png".format(i))
         pred = torchvision.transforms.functional.rotate(pred, -10.0, fill=0, center=(100, 0))
-        binimg = np.array(np.rollaxis(pred.detach().cpu().numpy(), 0, 3) * 255).squeeze()
-        binimg = Image.fromarray(binimg.astype('uint8'), 'L')
-        binimg.save("preds_after_{}.png".format(i))
         tgt = binimgs.bool()
-        binimg = np.array(np.rollaxis(tgt[0].detach().cpu().numpy(), 0, 3) * 255).squeeze()
-        binimg = Image.fromarray(binimg.astype('uint8'), 'L')
-        binimg.save("target_{}.png".format(i))
         intersect = (pred & tgt).sum().float().item()
         union = (pred | tgt).sum().float().item()
     return intersect, union, intersect / union if (union > 0) else 1.0

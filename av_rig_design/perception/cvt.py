@@ -1,0 +1,99 @@
+"""Load the pinned CVT component and preserve the native Stage 1/2 handoff."""
+
+import hashlib
+import os
+from pathlib import Path
+
+PROJECT = Path(__file__).resolve().parents[2]
+os.environ.setdefault('TORCH_HOME', str(PROJECT / '.cache/torch'))
+
+import torch
+from omegaconf import OmegaConf
+
+from cross_view_transformer.common import load_backbone
+from .model import MultiTaskPerception
+
+
+def build_multitask_from_stage1(checkpoint_path):
+    """Load compatible vehicle weights and initialize new heads, without optimizer state.
+
+    The caller must first establish Stage 1 usefulness. Keep this source checkpoint
+    available when resuming Stage 2: native model construction uses it again.
+    """
+    if not checkpoint_path:
+        raise ValueError('An explicit, verified Stage 1 checkpoint is required')
+    path = Path(checkpoint_path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    saved = torch.load(path, map_location='cpu')
+    cfg = OmegaConf.create(saved['hyper_parameters'])
+    try:
+        encoder = cfg.model.encoder
+        dimensions = [(encoder[name].image_height, encoder[name].image_width)
+                      for name in ('backbone', 'cross_view')]
+        bev = encoder.bev_embedding
+        grid = (bev.bev_height, bev.bev_width, bev.h_meters, bev.w_meters, bev.offset)
+    except (AttributeError, KeyError, TypeError) as error:
+        raise ValueError('Stage 1 checkpoint must describe the original CVT architecture') from error
+    if dimensions != [(224, 400), (224, 400)] or grid != (200, 200, 100, 100, 0):
+        raise ValueError('Stage 1 checkpoint must use 224x400 images and the original 200x200 BEV grid')
+    # Native loading remains strict; saved optimization state is deliberately not restored here.
+    return MultiTaskPerception(load_backbone(str(path)))
+
+
+def load_multitask_from_stage2(checkpoint_path, device='cpu'):
+    """Load native Stage 2 PM weights for inference or a fresh adaptation run.
+
+    The retained Stage 1 asset reconstructs the existing architecture. Native
+    optimizer/scheduler state is deliberately not restored; continuing native
+    training or a coupled PPO run uses its respective full-state resume path.
+    ``model.stage2_provenance`` records the two retained file identities.
+    """
+    path = Path(checkpoint_path).expanduser()
+    saved = torch.load(path, map_location='cpu')
+    if not isinstance(saved, dict):
+        raise ValueError('Expected a native Stage 2 multi-task checkpoint')
+    cfg = OmegaConf.create(saved.get('hyper_parameters', {}))
+    model_cfg = cfg.get('model', {})
+    # Old checkpoints retain the original Hydra path; both names construct the same PM.
+    factory_targets = ('av_rig_design.perception.cvt.build_multitask_from_stage1',
+                       'multitask_perception.build_multitask_from_stage1')
+    if (set(model_cfg) != {'_target_', 'checkpoint_path'}
+            or model_cfg.get('_target_') not in factory_targets):
+        raise ValueError('Expected a native Stage 2 multi-task checkpoint')
+    state = saved.get('state_dict')
+    if (not isinstance(state, dict) or not state
+            or any(not isinstance(name, str) or not name.startswith('backbone.') for name in state)):
+        raise ValueError('Stage 2 checkpoint must contain native backbone-prefixed PM weights')
+    if any(not torch.is_tensor(value) or not torch.isfinite(value).all() for value in state.values()):
+        raise ValueError('Stage 2 checkpoint must contain finite PM tensor weights')
+
+    # A native source contract pins the retained initializer, not just its path.
+    stage1_path = Path(model_cfg.checkpoint_path).expanduser()
+    contract = cfg.get('experiment', {}).get('native_resume_contract')
+    expected_digest = None
+    if contract is not None:
+        if not OmegaConf.is_dict(contract) or not OmegaConf.is_dict(contract.get('sources')):
+            raise ValueError('Native Stage 2 source contract must pin the retained Stage 1 checkpoint')
+        expected_digest = contract.sources.get('initialization_checkpoint_sha256')
+        if expected_digest is None:
+            raise ValueError('Native Stage 2 source contract must pin the retained Stage 1 checkpoint')
+    stage1_digest = _sha256(stage1_path)
+    if expected_digest is not None and stage1_digest != expected_digest:
+        raise ValueError('Retained Stage 1 checkpoint differs from the native source contract')
+
+    # Native Lightning adds one outer prefix; keep all PM task heads and CVT keys.
+    model = build_multitask_from_stage1(stage1_path)
+    model.load_state_dict({name[len('backbone.'):]: value for name, value in state.items()}, strict=True)
+    model.stage2_provenance = dict(checkpoint_path=str(path.resolve()), checkpoint_sha256=_sha256(path),
+        stage1_checkpoint_path=str(stage1_path.resolve()), stage1_checkpoint_sha256=stage1_digest,
+        native_source_contract=bool(contract))
+    return model.to(device).eval()
+
+
+def _sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()

@@ -1,4 +1,12 @@
+# Resolve bundled imports and configuration relative to this checkout, not the launch CWD.
 from pathlib import Path
+import sys
+
+PROJECT = Path(__file__).resolve().parents[3]
+for directory in (PROJECT, PROJECT / 'av_rig_design/cross_view_transformers'):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
 
 import numpy as np
 import torch
@@ -51,7 +59,7 @@ def run_fake(data, model, optim, viz_func):
                 yield np.vstack(viz_func(**output))
 
 
-@hydra.main(config_path=Path.cwd() / 'config', config_name='config.yaml')
+@hydra.main(config_path=str(Path(__file__).resolve().parents[1] / 'config'), config_name='diagnostics')
 def main(cfg: DictConfig):
     setup_config(cfg, setup)
 

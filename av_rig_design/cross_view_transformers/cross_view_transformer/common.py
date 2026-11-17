@@ -1,15 +1,22 @@
 from __future__ import annotations
 
-import torch
+from collections.abc import Callable
+from numbers import Integral
+from pathlib import Path
+import sys
+from typing import TYPE_CHECKING, Tuple, Dict, Optional
 
+import torch
 from hydra.utils import instantiate
 from omegaconf import OmegaConf, DictConfig
-from pathlib import Path
 
-from numbers import Integral
+# Original CVT tools can start with only the AV/CVT directories on PYTHONPATH.
+PROJECT = Path(__file__).resolve().parents[3]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+from av_rig_design.output_paths import register_hydra_resolvers
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Tuple, Dict, Optional
+register_hydra_resolvers()
 
 # Inference should not require the training datasets or metric dependencies.
 if TYPE_CHECKING:
@@ -18,6 +25,7 @@ if TYPE_CHECKING:
 
 
 def setup_config(cfg: DictConfig, override: Optional[Callable] = None):
+    """Resolve configuration without creating experiment directories."""
     OmegaConf.set_struct(cfg, False)
 
     if override is not None:
@@ -25,9 +33,6 @@ def setup_config(cfg: DictConfig, override: Optional[Callable] = None):
 
     OmegaConf.resolve(cfg)
     OmegaConf.set_struct(cfg, True)
-
-    save_dir = Path(cfg.experiment.save_dir)
-    save_dir.mkdir(parents=False, exist_ok=True)
 
 
 def setup_network(cfg: DictConfig):
@@ -83,14 +88,7 @@ def load_backbone(checkpoint_path: str, prefix: str = 'backbone', map_location='
     # Restore the saved configuration without depending on training utilities.
     checkpoint = torch.load(checkpoint_path, map_location=map_location)
 
-    cfg = DictConfig(checkpoint['hyper_parameters'])
-
     cfg = OmegaConf.to_object(checkpoint['hyper_parameters'])
-    # cfg['model']['encoder']['backbone']['image_height'] = cfg['model']['encoder']['backbone'].pop('input_height')
-    # cfg['model']['encoder']['backbone']['image_width'] = cfg['model']['encoder']['backbone'].pop('input_width')
-    # cfg['model']['encoder']['cross_view'].pop('spherical')
-    # cfg['model']['encoder']['bev_embedding']['sigma'] = 1.0
-    # cfg['model']['encoder']['bev_embedding']['offset'] = 0.0
     cfg = DictConfig(cfg)
 
     # Rebuild image planes for the requested capture size, retaining all saved

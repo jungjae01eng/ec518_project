@@ -1,5 +1,5 @@
 TEST_MODE: 3
-log_dir: outputs/vehicle_baseline_multicam_224x400
+log_dir: null
 ckpt_path: assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt
 UPDATE: true
 SCALE: 1

@@ -20,8 +20,10 @@ AGENTS.md
 PROJECT_STATE.md
 COLLECTION_HANDOFF.md
 
-# Raw and prepared dataset payloads remain local.
-/datasets/
+# Track the dataset guide; raw and prepared payloads remain local.
+!/datasets/
+/datasets/*
+!/datasets/README.md
 
 # Dataset cards are source documentation, not payloads.
 !docs/datasets/

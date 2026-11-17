@@ -8,15 +8,22 @@ defaults:
   - loss: default_loss
   - metrics: default_metrics
 
+hydra:
+  run:
+    dir: ${experiment.save_dir}/${experiment.uuid}
+  callbacks:
+    native_output:
+      _target_: av_rig_design.perception.output.NativeTrainingOutput
+
 experiment:
   project: cross_view_transformers_test               # wandb project
-  uuid: ${now:%m%d_%H%M%S}                            # model name
-  save_dir: ${hydra:runtime.cwd}/logs/                # log directory, will be created
+  uuid: ${ec518_run_id:vehicle}
+  save_dir: ${ec518_output_root:training/vehicle}
 
   seed: 2022
   checkpoint_interval: 1000
   log_image_interval: 500
-  checkpoint_path: path
+  checkpoint_path: ${experiment.save_dir}/${experiment.uuid}/checkpoints
   # Full Lightning continuation is explicit; null always starts a fresh run.
   resume_checkpoint: null
 
