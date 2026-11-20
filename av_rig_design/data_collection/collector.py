@@ -100,7 +100,7 @@ def read_sample(path):
     return arrays
 
 
-def check_provenance(arrays, manifest):
+def check_provenance(arrays, manifest, root=None):
     """A recovered payload retains its original pilot/review/catalog designation."""
     metadata = json.loads(str(arrays['metadata_json']))
     if (str(arrays['split']) != manifest['split']
@@ -112,6 +112,8 @@ def check_provenance(arrays, manifest):
             or metadata.get('vehicle_label_scope') != manifest.get('vehicle_label_scope')
             or metadata.get('rejected', False) or metadata.get('reference_only', False)):
         raise ValueError('Sample payload has different partition, catalog, pilot or lane-review provenance')
+    from av_rig_design.data_collection.lane_amendment import verify_review_binding
+    verify_review_binding(root, arrays, metadata)
 
 
 def validate_sample_identity(arrays, plan, split, catalog, filename=None):
@@ -189,7 +191,7 @@ def open_manifest(root, plan, split, catalog, pilot, review_hash):
         if not sample.is_file() or checksum(sample) != entry['sha256']:
             raise ValueError(f'Missing or changed admitted sample: {sample}')
         with np.load(sample, allow_pickle=False) as payload:
-            check_provenance(payload, manifest)
+            check_provenance(payload, manifest, root)
             index = validate_sample_identity(payload, plan, split, catalog, sample.name)
             if index != entry['index'] or str(payload['sample_id']) != entry['sample_id']:
                 raise ValueError('Manifest and payload identities disagree')
@@ -207,7 +209,7 @@ def open_manifest(root, plan, split, catalog, pilot, review_hash):
         if 'samples/' + sample.name in paths:
             continue
         arrays = read_sample(sample)
-        check_provenance(arrays, manifest)
+        check_provenance(arrays, manifest, root)
         validate_sample_identity(arrays, plan, split, catalog, sample.name)
         coverage = lane_coverage(arrays['lane_bev'], arrays['lane_valid'])
         metadata = json.loads(str(arrays['metadata_json']))
@@ -273,64 +275,77 @@ def lane_review_masks(review_path, catalog):
     return masks, checksum(review_path)
 
 
+def replay_saved_lane(arrays, metadata, reviewed_mask):
+    """Reproject a source frame with its recorded or specifically approved review."""
+    teacher = dict(semantic=arrays['teacher_semantic_ids'], depth_m=arrays['teacher_depth_m'],
+        intrinsics=arrays['teacher_intrinsics'], sensor_to_world=arrays['teacher_sensor_to_world'],
+        lane_negative_valid=reviewed_mask, roadline_tag=metadata['roadline_tag'],
+        ground_z=metadata['teacher_ground_z'], depth_convention=metadata['teacher_depth_convention'],
+        max_ground_error_m=metadata['max_ground_error_m'])
+    teacher.update({key: int(arrays['teacher_frame']) for key in ('frame', 'rgb_frame', 'semantic_frame', 'depth_frame')})
+    lane, valid, evidence = build_lane_bev(teacher, arrays['ego_world_pose_carla'],
+        dict(height=200, width=200, h_meters=100., w_meters=100., offset=0.))
+    return lane[0], valid[0], evidence
+
+
+def verify_sample(root, manifest, entry, *, path=None):
+    """Run the native per-sample checks on an admitted or staged file."""
+    split = manifest['split']
+    path = root / split / entry['path'] if path is None else path
+    if checksum(path) != entry['sha256']:
+        raise ValueError(f'Changed file: {path}')
+    arrays = read_sample(path)
+    check_provenance(arrays, manifest, root)
+    metadata = json.loads(str(arrays['metadata_json']))
+    count = len(arrays['image'])
+    for key in ('semantic_frame_ids', 'depth_frame_ids'):
+        if arrays[key].shape != (count,) or not (arrays[key] == arrays['snapshot_frame']).all():
+            raise ValueError('Saved rig annotation frames differ from the capture')
+    if (arrays['camera_semantic_ids'].shape != (count, 224, 400)
+            or arrays['camera_semantic_ids'].dtype != np.uint8
+            or arrays['camera_depth_m'].shape != (count, 224, 400)
+            or arrays['camera_depth_m'].dtype != np.float32
+            or not np.isfinite(arrays['camera_depth_m']).all()):
+        raise ValueError('Invalid saved rig semantic/depth annotations')
+    views = [dataset_signal_visibility(metadata['governing_signal_boxes_world_carla'], K, E,
+                arrays['ego_world_pose_carla'], semantic, depth, metadata['traffic_light_semantic_tag'],
+                signal_present=metadata['signal_presence']) for K, E, semantic, depth in
+             zip(arrays['intrinsics'], arrays['extrinsics'], arrays['camera_semantic_ids'], arrays['camera_depth_m'])]
+    for saved, reproduced in zip(metadata['signal_visibility'], views):
+        if any(saved.get(key) != reproduced.get(key) for key in
+               ('visible', 'in_fov', 'reason', 'projection_valid', 'visibility_valid')):
+            raise ValueError('Saved signal visibility does not reproduce from semantics/depth/calibration')
+    if (metadata['signal_visible'] is not visibility_any([view['visible'] for view in views])
+            or metadata['signal_any_in_fov'] is not visibility_any([view['in_fov'] for view in views])):
+        raise ValueError('Rig visibility summary discarded unknown-view evidence')
+    if (str(arrays['sample_id']) != entry['sample_id'] or str(arrays['split']) != split
+            or str(arrays['config_sha256']) != manifest['config_sha256']
+            or int(arrays['sample_index']) != entry['index'] or metadata['scene_seed'] != entry['scene_seed']):
+        raise ValueError('Sample identity differs from its manifest')
+    lane, valid, _ = replay_saved_lane(arrays, metadata, arrays['teacher_negative_valid'])
+    if not np.array_equal(lane, arrays['lane_bev']) or not np.array_equal(valid, arrays['lane_valid']):
+        raise ValueError('Saved lane target does not reproduce from annotation source')
+    coverage = lane_coverage(arrays['lane_bev'], arrays['lane_valid'])
+    if metadata.get('lane_coverage') != coverage:
+        raise ValueError('Saved lane coverage statistics differ from the masks')
+    if (not manifest['pilot'] or manifest['lane_review_sha256'] is not None) and not coverage['passes']:
+        raise ValueError('Reviewed bulk sample fails the declared actual-frame lane coverage floor')
+    return count, int(arrays['signal_state'])
+
+
 def verify_split(root, split):
     """Reproduce saved targets and provenance without simulator/model execution."""
     directory = root / split
     manifest = json.loads((directory / 'manifest.json').read_text())
     ids, scene_seeds, counts, phases = set(), set(), Counter(), Counter()
     for entry in manifest['samples']:
-        path = directory / entry['path']
-        if checksum(path) != entry['sha256']:
-            raise ValueError(f'Changed file: {path}')
-        arrays = read_sample(path)
-        check_provenance(arrays, manifest)
-        metadata = json.loads(str(arrays['metadata_json']))
-        count = len(arrays['image'])
-        for key in ('semantic_frame_ids', 'depth_frame_ids'):
-            if arrays[key].shape != (count,) or not (arrays[key] == arrays['snapshot_frame']).all():
-                raise ValueError('Saved rig annotation frames differ from the capture')
-        if (arrays['camera_semantic_ids'].shape != (count, 224, 400)
-                or arrays['camera_semantic_ids'].dtype != np.uint8
-                or arrays['camera_depth_m'].shape != (count, 224, 400)
-                or arrays['camera_depth_m'].dtype != np.float32
-                or not np.isfinite(arrays['camera_depth_m']).all()):
-            raise ValueError('Invalid saved rig semantic/depth annotations')
-        views = [dataset_signal_visibility(metadata['governing_signal_boxes_world_carla'], K, E,
-                    arrays['ego_world_pose_carla'], semantic, depth, metadata['traffic_light_semantic_tag'],
-                    signal_present=metadata['signal_presence']) for K, E, semantic, depth in
-                 zip(arrays['intrinsics'], arrays['extrinsics'], arrays['camera_semantic_ids'], arrays['camera_depth_m'])]
-        for saved, reproduced in zip(metadata['signal_visibility'], views):
-            if any(saved.get(key) != reproduced.get(key) for key in
-                   ('visible', 'in_fov', 'reason', 'projection_valid', 'visibility_valid')):
-                raise ValueError('Saved signal visibility does not reproduce from semantics/depth/calibration')
-        if (metadata['signal_visible'] is not visibility_any([view['visible'] for view in views])
-                or metadata['signal_any_in_fov'] is not visibility_any([view['in_fov'] for view in views])):
-            raise ValueError('Rig visibility summary discarded unknown-view evidence')
-        if (str(arrays['sample_id']) != entry['sample_id'] or str(arrays['split']) != split
-                or str(arrays['config_sha256']) != manifest['config_sha256']
-                or int(arrays['sample_index']) != entry['index']):
-            raise ValueError('Sample identity differs from its manifest')
-        if entry['sample_id'] in ids or metadata['scene_seed'] in scene_seeds:
+        count, phase = verify_sample(root, manifest, entry)
+        if entry['sample_id'] in ids or entry['scene_seed'] in scene_seeds:
             raise ValueError('Duplicate sample ID or scene seed')
         ids.add(entry['sample_id'])
-        scene_seeds.add(metadata['scene_seed'])
-        teacher = dict(semantic=arrays['teacher_semantic_ids'], depth_m=arrays['teacher_depth_m'],
-            intrinsics=arrays['teacher_intrinsics'], sensor_to_world=arrays['teacher_sensor_to_world'],
-            lane_negative_valid=arrays['teacher_negative_valid'], roadline_tag=metadata['roadline_tag'],
-            ground_z=metadata['teacher_ground_z'], depth_convention=metadata['teacher_depth_convention'],
-            max_ground_error_m=metadata['max_ground_error_m'])
-        teacher.update({key: int(arrays['teacher_frame']) for key in ('frame', 'rgb_frame', 'semantic_frame', 'depth_frame')})
-        lane, valid, _ = build_lane_bev(teacher, arrays['ego_world_pose_carla'],
-            dict(height=200, width=200, h_meters=100., w_meters=100., offset=0.))
-        if not np.array_equal(lane[0], arrays['lane_bev']) or not np.array_equal(valid[0], arrays['lane_valid']):
-            raise ValueError('Saved lane target does not reproduce from annotation source')
-        coverage = lane_coverage(arrays['lane_bev'], arrays['lane_valid'])
-        if metadata.get('lane_coverage') != coverage:
-            raise ValueError('Saved lane coverage statistics differ from the masks')
-        if (not manifest['pilot'] or manifest['lane_review_sha256'] is not None) and not coverage['passes']:
-            raise ValueError('Reviewed bulk sample fails the declared actual-frame lane coverage floor')
-        counts[len(arrays['image'])] += 1
-        phases[int(arrays['signal_state'])] += 1
+        scene_seeds.add(entry['scene_seed'])
+        counts[count] += 1
+        phases[phase] += 1
     report = dict(status='passed', split=split, samples=len(ids), target=manifest['target_samples'],
         complete=len(ids) == manifest['target_samples'], camera_count_histogram=dict(counts),
         signal_state_histogram=dict(phases), pilot=manifest['pilot'], lane_review_sha256=manifest['lane_review_sha256'])
