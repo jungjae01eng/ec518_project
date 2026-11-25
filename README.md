@@ -146,6 +146,8 @@ The Vulkan ICD path depends on your machine. The vehicle baseline uses port `200
 
 Each sample is one synchronized scene with **1–6 cameras**, RGB and calibration, and vehicle, lane, and signal targets. Scene approaches and randomized rig configurations are specified by the [collection configuration](av_rig_design/configs/multitask_dataset.yaml) and [reviewed references](av_rig_design/configs/multitask_reference/README.md).
 
+For the separate six-camera DISeR pretraining run, use `./scripts/start_diser_25k.sh`. It starts CARLA and collects one record per independently seeded trajectory, targeting 25,000 TRAIN records in Town03_Opt. Confirmed CARLA capture crashes have bounded automatic retries with saved history. The [six-camera guide](docs/diser_six_collection.md) covers retry limits, preflight, status, resume and optional VAL collection.
+
 | Split | CARLA map | Target scenes |
 | --- | --- | ---: |
 | TRAIN | `Town03_Opt` | 25,000 |
@@ -196,12 +198,12 @@ Training reads a **complete, verified dataset** and requires CUDA, but not CARLA
 
 **Stage 1. Vehicle BEV pretraining**
 
-Use the same `<NAME>` selected for collection, or specify another complete, verified three-task dataset.
+The command uses the completed 25k three-task dataset. For your own completed collection, set `EC518_DATA_ROOT` to its directory.
 
 ```bash
 export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
 export TORCH_HOME="$PWD/.cache/torch"
-export EC518_DATA_ROOT="$PWD/datasets/<NAME>"
+export EC518_DATA_ROOT="$PWD/datasets/20261115_multitask_pretrain_25k"
 python -B av_rig_design/cross_view_transformers/scripts/train.py \
   +experiment=cvt_ec518_stage1
 ```
@@ -289,5 +291,6 @@ See [`tests/README.md`](tests/README.md) for individual categories and prerequis
 | [`docs/change_review.md`](docs/change_review.md) | Major changes compared with the imported DISeR baseline |
 | [`docs/output_conventions.md`](docs/output_conventions.md) | Run directories, Eastern Time naming, and retention |
 | [`datasets/README.md`](datasets/README.md) | Dataset layouts, loading, and release procedures |
+| [Six-camera collection](docs/diser_six_collection.md) · [Stage 1 GPU smoke test](docs/diser_six_training.md) | DISeR pretraining with six randomized mounts, one saved record per trajectory, and physical batches of 16 |
 
 `master` is the active development branch. `diser-repro` retains the independent vehicle-only reconstruction. Local CARLA assets, dataset payloads, checkpoints, and generated outputs are not committed to Git.

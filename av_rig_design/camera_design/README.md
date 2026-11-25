@@ -55,19 +55,19 @@ flowchart TB
 | File | Responsibility |
 | --- | --- |
 | [space.py](space.py) | Native A/B bounds and rig validation |
-| [rewards.py](rewards.py) | Vehicle, signal and joint camera rewards |
+| [rewards.py](rewards.py) | Vehicle, lane, signal, and joint camera rewards |
 | [policy_features.py](policy_features.py) | RGB and calibration features for the PPO policy |
 | [ppo.py](ppo.py) | Complete-rollout chunks, paired checkpoints and the vehicle reward callback |
 
 ## Workflow
 
 Each action in `[-1, 1]` maps linearly to the physical bounds below, and a camera is present only when its mapped placement value in `[0, 1]` is greater than `0.5`.
-Vehicle, signal and joint rewards change the camera objective, while every shared profile retains all three supervised PM losses with coefficients `1.0`, separate from reward weights.
+Every shared profile retains all three supervised PM losses with coefficients `1.0`. The selected reward determines which task scores reach PPO.
 
 | Property | Experiment A | Experiment B |
 | --- | --- | --- |
 | Action order | placement, z, pitch, FoV | placement, x, y, z, pitch, yaw, FoV |
-| Decisions per episode | 1 | 6 |
+| Decisions per episode in the EC518 shared runner | 1 | 6 |
 | Camera capacity | 1 | 6 |
 | x / y, metres | fixed `1.72200568478` / `-0.00475453292289` | `±2.090605` / `±0.997059` |
 | z, metres | `0.99491291905` to `1.99491291905` | `1.385296` to `1.885296` |
@@ -77,6 +77,7 @@ Vehicle, signal and joint rewards change the camera objective, while every share
 | Objective | Reward |
 | --- | --- |
 | `vehicle` | Pooled vehicle IoU |
+| `lane` | Pooled lane-paint IoU on known cells |
 | `signal` | Correct eligible governing signals / all eligible governing signals |
 | `joint` | `w_vehicle * vehicle_IoU + w_signal * signal_accuracy + w_lane * lane_IoU`, with no automatic weight normalization |
 

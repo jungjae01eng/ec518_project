@@ -148,10 +148,13 @@ class EvaluationTest(unittest.TestCase):
         with self.assertRaises(ValueError): compare_evaluations([report, wrong])
 
     def test_mixed_objectives_preserve_labels_and_do_not_pool_reused_random_rigs(self):
-        base = evaluate_rigs(TinyPM(), CaptureProvider(), reference_rigs(RIG, 3, seed=19), CHECKPOINT)
+        base = evaluate_rigs(TinyPM(), CaptureProvider(), reference_rigs(RIG, 3, seed=19), CHECKPOINT,
+                             objective_label='lane')
+        self.assertEqual(base['rows'][0]['diagnostic_rewards']['lane'], base['rows'][0]['metrics']['scores']['lane'])
         reports = []
         # Synthetic report scores isolate aggregation from the PM's predictions.
-        for objective, score in (('vehicle', .1), ('signal', .5), ('joint', .9)):
+        objectives = (('vehicle', .1), ('lane', .3), ('signal', .5), ('joint', .9))
+        for objective, score in objectives:
             report = deepcopy(base)
             report['objective_label'] = objective
             for row in report['rows']:
@@ -161,7 +164,7 @@ class EvaluationTest(unittest.TestCase):
         comparison = compare_evaluations(reports)
         self.assertIsNone(comparison['random_distribution'])
         self.assertEqual(comparison['unique_random_rig_configurations'], 3)
-        for objective, score in (('vehicle', .1), ('signal', .5), ('joint', .9)):
+        for objective, score in objectives:
             summary = comparison['random_distributions_by_objective'][objective]['signal']
             self.assertEqual(summary['rigs'], 3)
             self.assertAlmostEqual(summary['mean'], score)

@@ -2,10 +2,12 @@
 
 from av_rig_design.simulation.contracts import _array
 
+REWARD_OBJECTIVES = ('vehicle', 'lane', 'signal', 'joint')
+
 
 def _require_reward_targets(cases, objective, weights):
     """Reject an undefined selected reward before forwarding or changing PM state."""
-    required = {objective} if objective in ('vehicle', 'signal') else {task for task, weight in weights.items() if weight}
+    required = {objective} if objective != 'joint' else {task for task, weight in weights.items() if weight}
     if 'signal' in required and not any(bool(_array(case['targets']['signal_eligible']).item()) for case in cases):
         raise ValueError('Evaluation panel has no eligible signal targets')
     if 'lane' in required and not any(_array(case['targets']['lane_valid']).any() for case in cases):
@@ -14,9 +16,9 @@ def _require_reward_targets(cases, objective, weights):
 
 def objective_reward(evaluation, objective, weights):
     """Select reward terms without changing the all-three-loss fitting protocol."""
-    selected = {objective: 1.} if objective in ('vehicle', 'signal') else weights
-    if objective not in ('vehicle', 'signal', 'joint'):
-        raise ValueError('Objective must be vehicle, signal or joint')
+    if objective not in REWARD_OBJECTIVES:
+        raise ValueError('Unknown camera reward objective: ' + str(objective))
+    selected = weights if objective == 'joint' else {objective: 1.}
     total = 0.
     for task, weight in selected.items():
         if weight:

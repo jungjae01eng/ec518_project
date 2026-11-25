@@ -1,0 +1,15 @@
+# Bounded counterpart of the one-observation production cohort.
+profile: diser_random_six_pilot_v2
+camera_rig: paper_uniform_six_v1
+signal_matching: shared_prefix_v2
+pilot: true
+seed: 42
+pref: 150
+start_ix: 50
+skipframes: 10
+saved_row_stride: 10
+fix_nnpcs: 2
+spawn_clearance: 0.05
+splits:
+  train: {town: Town03_Opt, trials: 16, seed_offset: 0}
+  val: {town: Town05_Opt, trials: 1, seed_offset: 1000000}

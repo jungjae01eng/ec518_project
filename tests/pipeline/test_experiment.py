@@ -112,7 +112,7 @@ class SharedExperimentTest(unittest.TestCase):
         for key in ('perception', 'budget', 'ppo', 'evaluation_threshold', 'canonical_annotations'):
             self.assertEqual(profiles[0][key], profiles[1][key])
         for name, width in (('a', 4), ('b', 7)):
-            for objective in ('vehicle', 'signal', 'joint'):
+            for objective in ('vehicle', 'lane', 'signal', 'joint'):
                 config = load_experiment_config(ROOT / ('shared_experiment_'+name+'.yaml'), objective)
                 description = describe_config(config)
                 self.assertEqual(len(description['native_action_ranges']), width)
@@ -141,7 +141,7 @@ class SharedExperimentTest(unittest.TestCase):
         config = deepcopy(base); config['perception']['loss_coefficients']['lane'] = 0; bad.append(config)
         config = deepcopy(base); config['references']['fixed_rig'][0][0] = 0; bad.append(config)
         config = deepcopy(base); config['budget']['search_timesteps'] = 19; bad.append(config)
-        config = deepcopy(base); config['environment']['objective'] = 'lane'; bad.append(config)
+        config = deepcopy(base); config['environment']['objective'] = 'unknown'; bad.append(config)
         config = deepcopy(base); config['environment']['single_cam'] = False; bad.append(config)
         for key in ('episode_len', 'updates_per_case'):
             config = deepcopy(base); config['environment'][key] = True; bad.append(config)

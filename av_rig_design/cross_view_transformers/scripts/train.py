@@ -22,7 +22,7 @@ from omegaconf import OmegaConf, open_dict
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
-from cross_view_transformer.common import setup_config, setup_experiment
+from cross_view_transformer.common import relocated_multitask_paths, setup_config, setup_data_module, setup_experiment
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
 from cross_view_transformer.model.native_checkpoint import (
     read_legacy_optimizer_attestation, validate_native_checkpoint,
@@ -57,6 +57,8 @@ def _training_configuration(cfg):
             critical['data'][key] = str(Path(critical['data'][key]).expanduser().resolve())
     if critical['model'].get('checkpoint_path'):
         critical['model']['checkpoint_path'] = str(Path(critical['model']['checkpoint_path']).expanduser().resolve())
+    if values['experiment'].get('vehicle_initialization_checkpoint'):
+        critical['vehicle_initialization_checkpoint'] = str(Path(values['experiment']['vehicle_initialization_checkpoint']).expanduser().resolve())
     critical['trainer'] = {key: values['trainer'][key] for key in
         ('precision', 'gradient_clip_val', 'gradient_clip_algorithm', 'accumulate_grad_batches', 'sync_batchnorm')
         if key in values['trainer']}
@@ -76,7 +78,7 @@ def _source_identity(configuration):
                     raise FileNotFoundError('Training source manifest unavailable: ' + str(path))
                 identity['manifests'][role] = hashlib.sha256(path.read_bytes()).hexdigest()
     # Stage 2 deliberately still constructs from the retained original Stage 1 file.
-    stage1 = configuration['model'].get('checkpoint_path')
+    stage1 = configuration.get('vehicle_initialization_checkpoint') or configuration['model'].get('checkpoint_path')
     if stage1:
         path = Path(stage1)
         if not path.is_file():
@@ -95,9 +97,17 @@ def prepare_training_resume(cfg):
     This contract verifies optimizer/scheduler continuation. It does not establish
     exact mid-epoch replay of multiworker DataLoader state or renderer output.
     """
+    runtime_paths = relocated_multitask_paths(cfg.data)
     configuration = _training_configuration(cfg)
+    configuration['data'].update(runtime_paths)
     horizon = configuration['scheduler'].get('total_steps')
     stop = cfg.trainer.max_steps
+    if configuration['data'].get('expected_task') == 'ec518_diser_six_v1':
+        train_loader = setup_data_module(cfg).get_split('train')
+        if (cfg.trainer.gpus != 1 or cfg.trainer.get('accumulate_grad_batches', 1) != 1 or train_loader.drop_last
+                or cfg.trainer.limit_train_batches != 1.0 or stop != len(train_loader)*cfg.trainer.max_epochs
+                or horizon != stop):
+            raise ValueError('Six-view schedule must cover every physical TRAIN batch for the configured epochs on one GPU')
     if (not isinstance(horizon, Integral) or isinstance(horizon, bool) or horizon < 1
             or not isinstance(stop, Integral) or isinstance(stop, bool) or not 1 <= stop <= horizon):
         raise ValueError('Training max_steps must fit inside the declared OneCycle total_steps')
@@ -123,9 +133,17 @@ def prepare_training_resume(cfg):
         prior = saved_cfg.get('experiment', {}).get('native_resume_contract')
         if prior is None:
             raise ValueError('Resume checkpoint lacks the native training/source identity contract')
-        if OmegaConf.to_container(prior, resolve=True) != contract:
+        comparison = OmegaConf.to_container(prior, resolve=True)
+        if comparison != contract:
+            # Change only the verified paths in a copy; compare every other field as saved.
+            recorded_data = OmegaConf.select(prior, 'configuration.data')
+            if OmegaConf.is_dict(recorded_data):
+                comparison['configuration']['data'].update(relocated_multitask_paths(recorded_data))
+        if comparison != contract:
             raise ValueError('Resume architecture, loss, optimizer, scheduler, data or source identity differs')
-        if _training_configuration(saved_cfg) != configuration:
+        saved_configuration = _training_configuration(saved_cfg)
+        saved_configuration['data'].update(relocated_multitask_paths(saved_cfg.data))
+        if saved_configuration != configuration:
             raise ValueError('Resume checkpoint hyperparameters differ from their saved training contract')
         # Keep the version-1 contract shape compatible with existing checkpoints.
         saved_values = OmegaConf.to_container(saved_cfg, resolve=True)
@@ -143,8 +161,12 @@ def prepare_training_resume(cfg):
             if attestation is not None:
                 legacy_identity = read_legacy_optimizer_attestation(attestation, path)
         validate_native_checkpoint(saved, verified_legacy_identity=legacy_identity)
+        # The model and run-specific cursor compare the accepted checkpoint's exact contract.
+        contract = OmegaConf.to_container(prior, resolve=True)
         log.info('Resuming full training state from %s.', path)
     # ModelModule saves this resolved contract with its normal Lightning hyperparameters.
+    if runtime_paths:
+        cfg.data.update(runtime_paths)
     with open_dict(cfg.experiment):
         cfg.experiment.native_resume_contract = contract
     return path
@@ -176,12 +198,14 @@ def main(cfg):
     dirpath = cfg.experiment.checkpoint_path
     Path(dirpath).mkdir(parents=True, exist_ok=False)
 
-    callbacks = [
-        LearningRateMonitor(logging_interval='epoch'),
-        ModelCheckpoint(dirpath=dirpath,
-                        filename='model',
-                        every_n_train_steps=cfg.experiment.checkpoint_interval),
-    ]
+    if cfg.experiment.get('checkpoint_every_epoch'):
+        checkpoint = ModelCheckpoint(dirpath=dirpath, filename='epoch-{epoch:02d}-step-{step}',
+                                     auto_insert_metric_name=False, every_n_epochs=1, save_top_k=-1,
+                                     save_on_train_epoch_end=False, save_last=True)
+    else:
+        checkpoint = ModelCheckpoint(dirpath=dirpath, filename='model',
+                                     every_n_train_steps=cfg.experiment.checkpoint_interval)
+    callbacks = [LearningRateMonitor(logging_interval='epoch'), checkpoint]
     if viz_fn is not None:
         callbacks.append(VisualizationCallback(viz_fn, cfg.experiment.log_image_interval))
     # Explicit callbacks can audit a bounded native run without replacing its trainer.

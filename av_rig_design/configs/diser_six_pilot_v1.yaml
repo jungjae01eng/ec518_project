@@ -1,0 +1,12 @@
+profile: diser_six_pilot_v1
+pilot: true
+seed: 42
+# Ten retained frames share the original trial's calibration, weather and traffic.
+pref: 150
+start_ix: 50
+skipframes: 10
+fix_nnpcs: 2
+spawn_clearance: 0.05
+splits:
+  train: {town: Town03_Opt, trials: 4, seed_offset: 0}
+  val: {town: Town05_Opt, trials: 2, seed_offset: 1000000}

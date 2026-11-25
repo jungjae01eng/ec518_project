@@ -11,7 +11,7 @@ import json
 import numpy as np
 
 from av_rig_design.camera_design.space import camera_action_spec, validate_rig
-from av_rig_design.camera_design.rewards import objective_reward
+from av_rig_design.camera_design.rewards import REWARD_OBJECTIVES, objective_reward
 from av_rig_design.evaluation.metrics import evaluate_cases
 from av_rig_design.perception.training import _state_hashes
 from av_rig_design.simulation.contracts import (
@@ -68,7 +68,7 @@ def evaluate_rigs(perception, provider, rig_records, checkpoint_provenance, *, a
         raise ValueError('Record a checkpoint SHA-256; its file identity is caller-declared')
     if provider.kind not in ('live', 'replay') or provider.kind == 'replay' and not allow_replay:
         raise ValueError('Reference evaluation needs a live provider; replay must be explicitly diagnostic')
-    if objective_label not in (None, 'vehicle', 'signal', 'joint'):
+    if objective_label is not None and objective_label not in REWARD_OBJECTIVES:
         raise ValueError('Unknown camera reward objective label')
     if not rig_records or len({row['rig_id'] for row in rig_records}) != len(rig_records):
         raise ValueError('Require nonempty, uniquely named recorded rigs')
@@ -118,7 +118,7 @@ def evaluate_rigs(perception, provider, rig_records, checkpoint_provenance, *, a
         if before != _state_hashes(perception):
             raise RuntimeError('Reference scoring changed PM parameters or buffers')
         rewards = {}
-        for objective in ('vehicle', 'signal', 'joint'):
+        for objective in REWARD_OBJECTIVES:
             try:
                 rewards[objective] = objective_reward(metrics, objective, dict(vehicle=1/3, signal=1/3, lane=1/3))
             except ValueError:
@@ -160,7 +160,7 @@ def compare_evaluations(reports):
     rows, grouped, seen = [], {}, set()
     for report in reports:
         objective = report.get('objective_label')
-        if objective not in (None, 'vehicle', 'signal', 'joint'):
+        if objective is not None and objective not in REWARD_OBJECTIVES:
             raise ValueError('Unknown camera reward objective label')
         group = 'unlabelled' if objective is None else objective
         grouped.setdefault(group, [])

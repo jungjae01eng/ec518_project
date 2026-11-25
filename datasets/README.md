@@ -4,23 +4,30 @@ One sample is one synchronized scene and its complete rig of **1–6 RGB images*
 
 ## Available data
 
-| Dataset | TRAIN / validation / TEST samples | Purpose |
+The date prefix identifies the collection or subset. The count in the name refers to TRAIN records. `diser` identifies vehicle-only pretraining data. `multitask` identifies vehicle BEV, lane markings and governing-signal annotations.
+
+| Name under `datasets/` | TRAIN / VAL / TEST | Purpose |
 | --- | --- | --- |
-| Vehicle-only DISeR reconstruction | 25,000 / 1,000 / none | Baseline vehicle supervision; [release card](../docs/datasets/diser_carla_vehicles.md) |
-| Vehicle-only training subset | 10,000 / 1,000 / none | Historical training subset; manifests reference the full vehicle dataset |
-| Current three-task CARLA collection | 5,153 collected toward 25,000 / 1,500 / 1,500 | Vehicle, lane-marking and governing-signal supervision; TRAIN is incomplete |
-| Frozen three-task preview | 3,653 / 1,500 / 1,500 | Immutable `preview-20261115-train3653`; [release card](../docs/datasets/ec518_carla_multitask_preview.md) |
-| Retained three-task pilot v2 | 10 TRAIN / none / none | Original TRAIN lane-review reference captures; excluded from production counts and training/evaluation |
+| `20261114_diser_pretrain_25k` | 25,000 / 1,000 / — | [Vehicle-only baseline](../docs/datasets/diser_carla_vehicles.md) with 1–6 cameras. |
+| `20261115_diser_pretrain_10k` | 10,000 / 1,000 / — | Selected vehicle records. The manifests reference files in the 25k vehicle dataset. |
+| `20261115_multitask_pretrain_25k` | 25,000 / 1,500 / 1,500 | Completed three-task dataset with 1–6 cameras and held-out TEST. |
+| `20261115_multitask_pretrain_10_pilot` | 10 / — / — | Second pilot with 10 synchronized records and 35 rig RGB images. Records 0, 1, 2 and 9 supply evidence for the TRAIN lane review. |
+| `20261121_multitask_pretrain_25k_v2` | 25,000 TRAIN target / 1,500 optional VAL / — | One six-camera record per independently seeded trajectory. The [desktop launcher](../docs/diser_six_collection.md) collects TRAIN. |
+| `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | 3,653 / 1,500 / 1,500 | [Frozen three-task release preview](../docs/datasets/ec518_carla_multitask_preview.md). |
 
-Vehicle data uses Town03_Opt for TRAIN and Town05_Opt for validation. Three-task data adds Town04_Opt for held-out TEST. Validation supports selection; TEST stays outside training and camera selection. The vehicle dataset has no final TEST split.
+The completed vehicle and variable-camera three-task datasets use Town03_Opt for TRAIN and Town05_Opt for VAL. The latter uses Town04_Opt for TEST. Prepared upload views retain their publication names under `huggingface_prepared/`.
 
-Existing canonical roots are `datasets/diser_carla_pretrain_20261114_verified/` and `datasets/ec518_multitask_20261115/`. The vehicle subset is `datasets/diser_carla_pretrain_10k_seed20261115/`; its relative manifest paths require the full vehicle dataset to stay in place. Prepared upload views live under `datasets/huggingface_prepared/`. Use `--status` for updated collection counts. The linked cards describe frozen releases, including historical pause positions; they are not current resume instructions.
+The retired six-camera catalog run contained 500 records from 50 trajectories. Its preserved diagnostic reports and the separate randomized ten-frame pilot are documented in the [six-camera guide](../docs/diser_six_collection.md#previous-protocols).
 
-Keep `datasets/ec518_multitask_20261115_pilot_v2/` unchanged. All ten manifest-listed samples remain intact, and samples 0, 1, 2 and 9 plus their teacher images are the original evidence cited by the current TRAIN lane review. This historical pilot is separate from the production dataset and is not a collection-resume root.
+Use the physical directory `datasets/20261115_multitask_pretrain_25k/` for training and collection status. Native Stage 1/2 resume recognizes the original `ec518_multitask_20261115` directory in older checkpoints after verifying the TRAIN, VAL and TEST manifest hashes. Subsequent resumes of those runs retain the recorded contract.
+
+The 10k subset manifests point directly into `20261114_diser_pretrain_25k`, recorded as `diser_carla_pretrain_20261114_verified` in older runs. The original manifests and selection config are in the subset's `provenance/original-paths/` directory. Its `index.json` records both sets of hashes and how to locate each original sample.
+
+Two older records use retired directory names. For the archived vehicle run, set `DISER_DATA_ROOT="$PWD/datasets/20261115_diser_pretrain_10k"` in place of `diser_carla_pretrain_10k_seed20261115`. To open the four sample NPZs and four teacher RGBs cited by the frozen TRAIN lane review, substitute `20261115_multitask_pretrain_10_pilot` for `ec518_multitask_20261115_pilot_v2` in the recorded paths. Each file retains its recorded SHA-256.
 
 The original pilot and pilots v3–v5 were retired after their development checks were superseded. Ten original v4/v5 metadata files, their path/hash index and a short explanation are retained locally under `outputs/archive/provenance/multitask_pilot_validation/`. Those archived manifests describe retired captures; they cannot load samples or resume collection.
 
-Both shipped EC518 Stage 1/2 profiles require complete 25,000/1,500/1,500 three-task data. Neither the current TRAIN prefix nor the preview passes that production gate. The vehicle-only reconstruction lacks lane/signal labels and uses a separate baseline workflow.
+The variable-camera Stage 1/2 production profiles require all 25,000 TRAIN, 1,500 VAL and 1,500 TEST records. Use `20261115_multitask_pretrain_25k` for these profiles. The vehicle-only baseline and fixed-six reconstruction have separate training configurations.
 
 ## Structure and labels
 
@@ -35,22 +42,22 @@ Each available split has `manifest.json` and NPZ samples. Always follow each man
 | `signal_state`, `signal_eligible` | Three-task red=0/yellow=1/green=2, absent=-1, and supervision validity |
 | Frame IDs, poses, `metadata_json` | Synchronization, label evidence and collection provenance |
 
-BEV grids cover 100 × 100 m at 0.5 m/cell, with ego-forward up and ego-right right. Vehicle-only labels cover spawned NPCs; three-task labels also include static map vehicle components, excluding ego. Lane markings are painted lines; unknown cells are masked. Confirmed signal absence is ineligible; valid governing signals remain supervised when invisible or visibility is unknown.
+BEV grids cover 100 × 100 m at 0.5 m/cell, with ego-forward up and ego-right right. Vehicle-only labels cover spawned NPCs. The variable-camera three-task dataset also labels static map vehicle components and excludes ego. Lane markings are painted lines; unknown cells are masked. Confirmed signal absence is ineligible; valid governing signals remain supervised when invisible or visibility is unknown.
 
 PM prediction inputs are **RGB and calibration only**. Boxes, semantic/depth annotation images, actor/map identities and signal metadata are supervision or verification data. The manifest-backed loader scales RGB to float32 `[0,1]` once; CVT applies its normalization. Variable camera counts currently require batch size one.
 
 ## Collect, resume and verify
 
-Use the [collection guide](../av_rig_design/data_collection/README.md) for scene settings, labels and new/resume/status/verify commands. The [main README](../README.md#iv-collect-the-three-task-dataset) provides the environment, ports and options.
+Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md#iii-collect-the-three-task-dataset) provides the environment, ports and options.
 
-Resume from the original raw dataset root, never a prepared release or download. Existing sample bytes, deterministic identities and recovery counters must remain intact. Status is read-only. Verification requires a stopped collection and writes reports, with nonzero exit for a valid partial dataset.
+Resume from the original raw dataset root, never a prepared release or download. Existing sample bytes, deterministic identities and recovery counters must remain intact. Status is read-only. Stop collection before verifying. The variable-camera verifier writes reports and returns a nonzero exit for a valid partial dataset. The six-camera verifier can check a partial split against its published trial receipts.
 
 ## Load a sample
 
 Set `DATASET_ROOT` to the raw or downloaded dataset root. This representative check validates one manifest checksum before reading its arrays; it is not a full-dataset verification.
 
 ```bash
-export DATASET_ROOT="$PWD/datasets/ec518_multitask_20261115"
+export DATASET_ROOT="$PWD/datasets/20261115_multitask_pretrain_25k"
 python - <<'PYLOAD'
 import hashlib, json, os
 from pathlib import Path
@@ -64,7 +71,7 @@ with np.load(path, allow_pickle=False) as sample:
 PYLOAD
 ```
 
-See the [Stage 1/2 commands](../README.md#v-train-the-perception-model) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
+See the [Stage 1/2 commands](../README.md#iv-train-the-perception-model) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
 
 ## Prepare and publish a release
 

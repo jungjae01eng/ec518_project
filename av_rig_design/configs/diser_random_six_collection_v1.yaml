@@ -1,0 +1,14 @@
+# Proposed full cohort. This profile is separate from the bounded pilot.
+profile: diser_random_six_collection_v1
+camera_rig: paper_uniform_six_v1
+signal_matching: shared_prefix_v2
+pilot: false
+seed: 42
+pref: 150
+start_ix: 50
+skipframes: 10
+fix_nnpcs: 2
+spawn_clearance: 0.05
+splits:
+  train: {town: Town03_Opt, trials: 2500, seed_offset: 0}
+  val: {town: Town05_Opt, trials: 150, seed_offset: 1000000}

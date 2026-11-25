@@ -194,6 +194,90 @@ class NativeTrainingResumeTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'differs'):
                     NATIVE.prepare_training_resume(cfg)
 
+    def test_verified_dataset_rename_keeps_old_checkpoint_chain_and_new_runtime_paths(self):
+        from cross_view_transformer import common
+
+        old = self.root / 'datasets/ec518_multitask_20261115'
+        new = old.with_name('20261115_multitask_pretrain_25k')
+        old.mkdir(parents=True)
+        hashes = {}
+        for split in ('train', 'val', 'test'):
+            (self.root / split).rename(old / split)
+            hashes[split] = hashlib.sha256((old / split / 'manifest.json').read_bytes()).hexdigest()
+        cfg = self.configuration(stop=3)
+        cfg.data.expected_task = 'ec518_multitask'
+        roles = {'dataset_dir': 'train', 'labels_dir': 'train', 'val_dir': 'val', 'test_dir': 'test'}
+        original = {key: str(old / split) for key, split in roles.items()}
+        current = {key: str(new / split) for key, split in roles.items()}
+        cfg.data.update(original)
+        with mock.patch.object(common, 'PROJECT', self.root), mock.patch.object(common, '_MULTITASK_MANIFESTS', hashes):
+            path, saved = self.checkpoint(cfg)
+            original_bytes = hashlib.sha256(path.read_bytes()).hexdigest()
+            contract = saved['hyper_parameters']['experiment']['native_resume_contract']
+            old.rename(new)
+            resumed = deepcopy(cfg)
+            resumed.experiment.resume_checkpoint = str(path)
+
+            # Both the archived launcher and a canonical config open the new directory.
+            for bindings in (original, current):
+                with self.subTest(bindings=bindings):
+                    resumed.data.update(bindings)
+                    self.assertEqual(NATIVE.prepare_training_resume(resumed), path)
+                    self.assertEqual({key: resumed.data[key] for key in roles}, current)
+                    self.assertEqual(OmegaConf.to_container(resumed.experiment.native_resume_contract), contract)
+            with mock.patch('cross_view_transformer.data.data_module.DataModule') as make_data:
+                common.setup_data_module(OmegaConf.create(saved['hyper_parameters']))
+                self.assertEqual({key: make_data.call_args.args[1][key] for key in roles}, current)
+                self.assertEqual(saved['hyper_parameters']['data']['dataset_dir'], original['dataset_dir'])
+
+            trainer = self.trainer(2)
+            trainer.fit(TinyTrainingModule(resumed), train_dataloaders=self.loader(), ckpt_path=path)
+            next_path = self.root / 'after-rename.ckpt'
+            trainer.save_checkpoint(next_path)
+            next_run = deepcopy(resumed)
+            next_run.experiment.resume_checkpoint = str(next_path)
+            self.assertEqual(NATIVE.prepare_training_resume(next_run), next_path)
+            self.assertEqual(OmegaConf.to_container(next_run.experiment.native_resume_contract), contract)
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), original_bytes)
+
+            fresh = deepcopy(resumed)
+            fresh.experiment.resume_checkpoint = None
+            NATIVE.prepare_training_resume(fresh)
+            self.assertEqual(fresh.experiment.native_resume_contract.configuration.data.val_dir, current['val_dir'])
+
+            # A matching basename, some matching paths, or the wrong bytes cannot authorize a move.
+            for key, value in (('val_dir', current['test_dir']), ('labels_dir', str(self.root / 'other'))):
+                bad = deepcopy(cfg)
+                bad.data.update(original)
+                bad.data[key] = value
+                bad.experiment.resume_checkpoint = str(path)
+                before = OmegaConf.to_container(bad, resolve=True)
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    NATIVE.prepare_training_resume(bad)
+                self.assertEqual(OmegaConf.to_container(bad, resolve=True), before)
+            other = self.root / 'other' / new.name
+            other.mkdir(parents=True)
+            for split in hashes:
+                (other / split).mkdir()
+                (other / split / 'manifest.json').write_bytes((new / split / 'manifest.json').read_bytes())
+            bad = deepcopy(resumed)
+            bad.data.update({key: str(other / split) for key, split in roles.items()})
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                NATIVE.prepare_training_resume(bad)
+            old.mkdir()
+            with self.assertRaisesRegex(ValueError, 'differs'):
+                NATIVE.prepare_training_resume(resumed)
+            old.rmdir()
+            val = new / 'val/manifest.json'
+            val.rename(self.root / 'original-val.json')
+            val.symlink_to(self.root / 'original-val.json')
+            with self.assertRaisesRegex(ValueError, 'manifest differs'):
+                NATIVE.prepare_training_resume(resumed)
+            val.unlink()
+            val.write_text('changed manifest')
+            with self.assertRaisesRegex(ValueError, 'manifest differs'):
+                NATIVE.prepare_training_resume(resumed)
+
     def test_exact_stage2_target_aliases_preserve_native_resume_identity_in_both_directions(self):
         legacy = ('multitask_perception.build_multitask_from_stage1', 'multitask_perception.MultiTaskLoss')
         canonical = ('av_rig_design.perception.cvt.build_multitask_from_stage1',

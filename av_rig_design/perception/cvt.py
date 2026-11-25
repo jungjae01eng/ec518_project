@@ -1,6 +1,7 @@
 """Load the pinned CVT component and preserve the native Stage 1/2 handoff."""
 
 import hashlib
+import io
 import os
 from pathlib import Path
 
@@ -14,7 +15,21 @@ from cross_view_transformer.common import load_backbone
 from .model import MultiTaskPerception
 
 
-def build_multitask_from_stage1(checkpoint_path):
+NUSCENES_VEHICLE_SHA256 = '0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16'
+
+
+def initialize_nuscenes_vehicle(network, checkpoint_path):
+    """Start the six-view vehicle CVT with the fixed donor weights and native image planes."""
+    raw = Path(checkpoint_path).expanduser().read_bytes()
+    if hashlib.sha256(raw).hexdigest() != NUSCENES_VEHICLE_SHA256:
+        raise ValueError('Stage 1 initialization requires the reviewed nuScenes vehicle checkpoint')
+    saved = torch.load(io.BytesIO(raw), map_location='cpu')['state_dict']
+    if {'backbone.' + k for k in network.state_dict()} != set(saved):
+        raise ValueError('Vehicle donor and requested CVT architecture have different state keys')
+    network.load_state_dict({k[len('backbone.'):]: v for k, v in saved.items()}, strict=True)
+
+
+def build_multitask_from_stage1(checkpoint_path, expected_manifests=None):
     """Load compatible vehicle weights and initialize new heads, without optimizer state.
 
     The caller must first establish Stage 1 usefulness. Keep this source checkpoint
@@ -27,6 +42,16 @@ def build_multitask_from_stage1(checkpoint_path):
         raise FileNotFoundError(path)
     saved = torch.load(path, map_location='cpu')
     cfg = OmegaConf.create(saved['hyper_parameters'])
+    if expected_manifests is not None:
+        from av_rig_design.data_collection.six_view_format import TASK
+
+        sources = cfg.get('experiment', {}).get('native_resume_contract', {}).get('sources', {})
+        data = cfg.get('data', {})
+        if (data.get('expected_task') != TASK or data.get('load_multitask_targets') is not False
+                or sources.get('initialization_checkpoint_sha256') != NUSCENES_VEHICLE_SHA256
+                or sources.get('manifests') != expected_manifests or saved.get('global_step', 0) <= 0):
+            raise ValueError('The six-view Stage 2 donor must be a trained six-view Stage 1 checkpoint '
+                             'from the original nuScenes weights and these TRAIN/VAL manifests')
     try:
         encoder = cfg.model.encoder
         dimensions = [(encoder[name].image_height, encoder[name].image_width)

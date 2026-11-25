@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - cvt_ec518_stage1
+  - diser_six_training_v1
+  - _self_
+
+experiment:
+  project: diser_six_vehicle_v1
+  uuid: ${ec518_run_id:diser-six-vehicle}
+  vehicle_initialization_checkpoint: ${oc.env:EC518_NUSCENES_CHECKPOINT}
+
+trainer:
+  max_epochs: 40

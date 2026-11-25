@@ -13,7 +13,7 @@ from gym.utils import seeding
 import numpy as np
 
 from av_rig_design.camera_design.space import camera_action_spec, validate_rig
-from av_rig_design.camera_design.rewards import _require_reward_targets, objective_reward
+from av_rig_design.camera_design.rewards import REWARD_OBJECTIVES, _require_reward_targets, objective_reward
 from av_rig_design.evaluation.metrics import evaluate_cases
 from av_rig_design.simulation.contracts import (
     TASKS, INPUTS, TARGETS, _array, _partition_key, _tensor_case,
@@ -54,8 +54,8 @@ class MultiTaskCameraEnv(gym.Env):
                 or any(self.partitions[a] & self.partitions[b]
                        for a, b in (('train', 'design_validation'), ('train', 'test'), ('design_validation', 'test')))):
             raise ValueError('Intersection partitions must be disjoint and usable')
-        if objective not in ('vehicle', 'signal', 'joint'):
-            raise ValueError('Objective must be vehicle, signal or joint')
+        if objective not in REWARD_OBJECTIVES:
+            raise ValueError('Unknown camera reward objective: ' + str(objective))
         self.reward_weights = dict(reward_weights or dict(vehicle=1/3, signal=1/3, lane=1/3))
         if (set(self.reward_weights) != set(TASKS)
                 or not all(np.isfinite(value) and value >= 0 for value in self.reward_weights.values())

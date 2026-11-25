@@ -1,0 +1,27 @@
+# @package _global_
+# The pilot smoke overrides the declared cohort and its two counts explicitly.
+data:
+  expected_task: ec518_diser_six_v1
+  expected_pilot: false
+  test_dir: null
+  expected_test_samples: null
+  expected_train_samples: 25000
+  expected_val_samples: 1500
+
+loader:
+  batch_size: 16
+  num_workers: 8
+  pin_memory: true
+  prefetch_factor: 4
+
+experiment:
+  checkpoint_every_epoch: true
+
+trainer:
+  max_steps: ${ec518_epoch_updates:${data.expected_train_samples},${loader.batch_size},${trainer.max_epochs}}
+  gpus: 1
+  accumulate_grad_batches: 1
+  sync_batchnorm: false
+
+scheduler:
+  total_steps: ${trainer.max_steps}

@@ -72,7 +72,7 @@ python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_expe
 python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_experiment_b.yaml --objective joint
 ```
 
-Both profiles accept `vehicle`, `signal` and `joint`. Their useful common PM checkpoint, production search budget and final-adaptation budget remain unchosen, so profile preparation is not a final research run.
+Both profiles accept `vehicle`, `signal`, `joint`, and a lane-only `lane` objective on known cells. A research run needs a common PM checkpoint, a search budget, and a final adaptation budget.
 
 Bounded development execution requires a separate version-1 JSON file with exactly these keys:
 

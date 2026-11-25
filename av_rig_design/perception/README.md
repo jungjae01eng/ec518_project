@@ -69,6 +69,7 @@ The loading paths serve different purposes:
 | [training.py](training.py) | One supervised update and the perception state used by paired camera-design checkpoints |
 | [vehicle.py](vehicle.py) | Original vehicle-only adapter and run-local visualization |
 | [diagnostics.py](diagnostics.py) | Reviewed training-pilot admission and a disposable one-update diagnostic |
+| [diser_smoke.py](diser_smoke.py), [scc_diser_smoke.sh](scc_diser_smoke.sh) | Verify fixed-six pilot inputs and test one physical 16-scene update on a BU SCC A100 |
 | [output.py](output.py) | Native Hydra output containment and fresh-run admission before logging or configuration writes |
 
 ## Workflow
@@ -99,4 +100,4 @@ OMP_NUM_THREADS=2 EC518_RUN_CUDA_TESTS=0 CUDA_VISIBLE_DEVICES='' \
 
 Default run directories are `outputs/training/stage1/<timestamp>_vehicle-bev` and `outputs/training/stage2/<timestamp>_multitask`, using `YYYYMMDD_HHMMSS` in `America/New_York`. Explicit output bases and run names remain available. Existing run directories and native multirun are refused.
 
-Full-stage profiles require complete TRAIN/VAL/TEST manifests with 25,000/1,500/1,500 samples. Useful Stage 1/2 weights are not yet established. A finite GPU forward/backward check verifies software compatibility, not accuracy or learning. Native GPU continuation, automatic native RNG replay and exact multiworker replay remain unqualified. See the [verification report](../../docs/verification.md) for the evidence and limits.
+The November three-task profiles above require complete TRAIN/VAL/TEST manifests with 25,000/1,500/1,500 samples. The [fixed-six reconstruction](../../docs/diser_six_training.md) has separate profiles for its own TRAIN and VAL manifests. See the [verification report](../../docs/verification.md) for the limitations of native continuation and research performance.

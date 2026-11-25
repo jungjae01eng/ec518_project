@@ -27,7 +27,7 @@ does not create a new visual review or certify complete lane annotation.
 Some review fields cite historical sample NPZs, raw teacher RGB, review figures
 or additional geometry reports through relative paths outside this package.
 Those paths and hashes remain verbatim archival citations; the cited files are
-not shipped here and are not runtime dependencies. Runtime review loading uses
+not shipped here and are not runtime dependencies. The [dataset guide](../../../datasets/README.md) gives the current location of the eight TRAIN pilot evidence files. Runtime review loading uses
 the per-approach `path` and `sha256` fields to verify the included masks. The
 catalog digest is the collector's canonical JSON-content hash; it differs from
 the raw-file SHA-256 stored in `reference.json`.

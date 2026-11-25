@@ -82,8 +82,11 @@ class DataModule(pl.LightningDataModule):
         expected_task = self.data_config.get('expected_task')
         if expected_task is not None and (not isinstance(dataset, CarlaManifestDataset) or dataset.task != expected_task):
             raise ValueError(f'{split} dataset must declare task {expected_task}')
-        if isinstance(dataset, CarlaManifestDataset) and dataset.task == 'ec518_multitask' and dataset.split != split:
+        if isinstance(dataset, CarlaManifestDataset) and dataset.format_version in (2, 3) and dataset.split != split:
             raise ValueError(f'{split} loader received a manifest for {dataset.split}')
+        if (isinstance(dataset, CarlaManifestDataset) and dataset.format_version == 3
+                and 'expected_pilot' in self.data_config and dataset.pilot != self.data_config['expected_pilot']):
+            raise ValueError(f'{split} pilot/production scope differs from the training configuration')
         # Full-stage configurations cannot silently train on an incomplete capture pilot.
         if self.data_config.get('require_complete', False):
             if not isinstance(dataset, CarlaManifestDataset) or dataset.status != 'complete':
@@ -99,7 +102,8 @@ class DataModule(pl.LightningDataModule):
 
         loader_config = dict(self.loader_config)
         # Actual camera counts can differ across samples; no padded views enter CVT.
-        if isinstance(dataset, CarlaManifestDataset) and loader_config['batch_size'] != 1:
+        if (isinstance(dataset, CarlaManifestDataset) and dataset.format_version != 3
+                and loader_config['batch_size'] != 1):
             raise ValueError('Variable-camera manifest data currently requires batch_size=1')
 
         if loader_config['num_workers'] == 0:

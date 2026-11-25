@@ -523,7 +523,10 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
         manifest = json.loads(manifest_bytes)
         self.manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
         version = manifest.get('format_version')
-        if version not in (1, 2) or (version == 2 and manifest.get('task') != 'ec518_multitask'):
+        from av_rig_design.data_collection import six_view_format as six
+        if (version not in (1, 2, six.FORMAT_VERSION)
+                or (version == 2 and manifest.get('task') != 'ec518_multitask')
+                or (version == six.FORMAT_VERSION and manifest.get('task') != six.TASK)):
             raise ValueError('Unsupported CARLA manifest format')
         if manifest.get('status') not in ('collecting', 'complete'):
             raise ValueError('CARLA manifest does not contain admitted samples')
@@ -532,11 +535,50 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
         self.task = manifest.get('task')
         self.split = manifest.get('split')
         self.samples = manifest['samples']
+        self.pilot = manifest.get('pilot')
+        if version == six.FORMAT_VERSION:
+            self._check_six_view_manifest(manifest, six.CAMERA_NAMES)
         sample_ids = [sample['sample_id'] for sample in self.samples]
         if not sample_ids or len(set(sample_ids)) != len(sample_ids):
             raise ValueError('CARLA manifest needs nonempty, unique sample IDs')
         self.load_multitask_targets = load_multitask_targets
         self.view = get_view_matrix(h=200, w=200, h_meters=100, w_meters=100, offset=0.0)
+
+    def _check_six_view_manifest(self, manifest, names):
+        target = manifest.get('target_samples')
+        self.config_sha256 = manifest.get('config_sha256')
+        if (manifest.get('camera_names') != list(names) or self.split not in ('train', 'val', 'test')
+                or type(self.pilot) is not bool or type(target) is not int or target < len(self.samples)
+                or (self.status == 'complete' and target != len(self.samples))
+                or not isinstance(self.config_sha256, str) or len(self.config_sha256) != 64
+                or any(c not in '0123456789abcdef' for c in self.config_sha256)):
+            raise ValueError('Invalid fixed six-view split identity, camera order, or sample count')
+        for index, record in enumerate(self.samples):
+            digest = record.get('sha256')
+            path = Path(record['path'])
+            if (type(record.get('index')) is not int or record['index'] != index or record.get('split', self.split) != self.split
+                    or record.get('sample_id') != f'{self.split}-{index:07d}' or path.is_absolute() or '..' in path.parts
+                    or type(record.get('snapshot_frame')) is not int or record['snapshot_frame'] < 0
+                    or record.get('camera_count') != len(names) or record.get('camera_names') != list(names)
+                    or not isinstance(digest, str) or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)):
+                raise ValueError(f'Invalid fixed six-view manifest record at {self.split} index {index}')
+
+    def _check_six_view_capture(self, saved, record, intrinsics, extrinsics):
+        from av_rig_design.data_collection.diser_annotations import validate_camera_geometry
+        from av_rig_design.data_collection.six_view_format import CAMERA_NAMES
+
+        names = saved['camera_names']
+        frames = saved['rgb_frame_ids']
+        sample_id, index, frame = saved['sample_id'], saved['sample_index'], saved['snapshot_frame']
+        if (names.shape != (6,) or names.tolist() != list(CAMERA_NAMES)
+                or sample_id.shape != () or sample_id.item() != record['sample_id']
+                or index.shape != () or index.dtype != np.int64 or index.item() != record['index']
+                or saved['split'].item() != self.split or saved['config_sha256'].item() != self.config_sha256
+                or frame.shape != () or frame.dtype != np.int64 or frame.item() != record['snapshot_frame']
+                or frames.shape != (6,) or frames.dtype != np.int64 or not (frames == record['snapshot_frame']).all()):
+            raise ValueError(f"Six-view payload, camera order or frame differs from manifest: {record['sample_id']}")
+        validate_camera_geometry(intrinsics, extrinsics, saved['camera_ego_poses_carla'],
+                                 400, 224, saved['camera_fov_degrees'])
 
     def __len__(self):
         return len(self.samples)
@@ -683,6 +725,8 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
         with np.load(self.root / record['path'], allow_pickle=False) as saved:
             image, intrinsics, extrinsics = saved['image'], saved['intrinsics'], saved['extrinsics']
             bev = saved['bev']
+            if self.format_version == 3:
+                self._check_six_view_capture(saved, record, intrinsics, extrinsics)
             if self.load_multitask_targets:
                 lane, valid = saved['lane_bev'], saved['lane_valid']
                 signal_state, eligible = saved['signal_state'], saved['signal_eligible']

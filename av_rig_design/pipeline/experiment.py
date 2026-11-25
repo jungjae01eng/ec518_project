@@ -17,6 +17,7 @@ from time import perf_counter
 import numpy as np
 import yaml
 
+from av_rig_design.camera_design.rewards import REWARD_OBJECTIVES
 from av_rig_design.camera_design.space import camera_action_spec, validate_rig
 from av_rig_design.pipeline.environment import MultiTaskCameraEnv
 
@@ -29,8 +30,8 @@ def load_experiment_config(path, objective=None):
     environment = config['environment']
     if objective is not None:
         environment['objective'] = objective
-    if environment['objective'] not in ('vehicle', 'signal', 'joint'):
-        raise ValueError('Choose vehicle, signal, or joint reward')
+    if environment['objective'] not in REWARD_OBJECTIVES:
+        raise ValueError('Unknown camera reward objective: ' + str(environment['objective']))
     annotation = config.get('canonical_annotations')
     if annotation is not None and (not isinstance(annotation, str) or not annotation.strip()):
         raise ValueError('Canonical annotations must be an explicit manifest path or null for fresh labels')
@@ -392,7 +393,7 @@ def execute_run(config, settings, *, components=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config')
-    parser.add_argument('--objective', choices=('vehicle', 'signal', 'joint'))
+    parser.add_argument('--objective', choices=REWARD_OBJECTIVES)
     parser.add_argument('--run-settings', help='Version-1 JSON; default admits CPU construction without RPC')
     parser.add_argument('--execute', action='store_true', help='Capture/train only the declared bounded chunks')
     args = parser.parse_args()

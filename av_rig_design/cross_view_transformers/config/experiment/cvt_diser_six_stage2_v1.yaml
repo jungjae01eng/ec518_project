@@ -1,0 +1,13 @@
+# @package _global_
+defaults:
+  - cvt_ec518_stage2
+  - diser_six_training_v1
+  - _self_
+
+experiment:
+  project: diser_six_multitask_v1
+  uuid: ${ec518_run_id:diser-six-multitask}
+
+# One supervised pass is the initial EC518 transfer budget.
+trainer:
+  max_epochs: 1

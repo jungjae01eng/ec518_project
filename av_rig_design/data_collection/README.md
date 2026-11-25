@@ -4,6 +4,8 @@
 
 Collect, resume and verify the EC518 vehicle, lane-marking and governing-signal dataset. One sample contains one synchronized scene, its complete rig of **1–6 RGB images**, calibration **K/E**, and all three labels.
 
+The [randomized six-camera DISeR reconstruction](../../docs/diser_six_collection.md) has its own collection command, moving traffic, manifests and TRAIN/VAL split.
+
 ## Architecture
 
 <!-- BEGIN EC518 ARCHITECTURE -->
@@ -107,7 +109,7 @@ bash av_rig_design/collect_dataset.sh --verify --output "$DATASET"
 
 Omitting `--output` selects the stable default `datasets/ec518_multitask/`. `--new` refuses an occupied dataset. Append `--initialize-only` to `--new` to install empty dataset metadata without CARLA, or to `--resume` to check saved metadata without capture. `--status` reads manifest progress without connecting to CARLA. Verification also works offline, but it takes the dataset lease, reads payloads, writes split verification reports and backs up existing reports. A valid partial collection exits **1** because it is incomplete. That exit alone does not mean corruption.
 
-For an existing collection, select its **original root** explicitly, such as `datasets/ec518_multitask_20261115/`, before using resume, status or verify. Resume uses the saved plan, validates checksums and deterministic identities, and can adopt complete orphan samples. It preserves existing sample bytes, scene/rig seeds, provenance and retry counters. Do not reset recovery state or change the saved configuration to bypass a failure. Scientific, I/O, provenance and cleanup failures stop collection. Native recovery has persistent per-index and total budgets.
+For an existing collection, pass its physical dataset root for resume, status or verification. For the completed 25k dataset, use `--output "$PWD/datasets/20261115_multitask_pretrain_25k"`. Resume uses the saved plan, validates checksums and deterministic identities, and can adopt complete orphan samples. It preserves existing sample bytes, scene/rig seeds, provenance and retry counters. Do not reset recovery state or change the saved configuration to bypass a failure. Scientific, I/O, provenance and cleanup failures stop collection. Native recovery has persistent per-index and total budgets.
 
 [admit_preserved.py](admit_preserved.py) admits explicitly approved preserved captures once under the writer lease. [lane_amendment.py](lane_amendment.py) pins separate approvals for `train-0013244` (frame 40895, 465 added cells) and `train-0019503` (frame 77436, 522 added cells). Each approval requires its original review, rejected NPZ, teacher RGB and exact added-mask hashes. Keep those source files and amendment evidence with the dataset for native verification. All live captures use the frozen split review.
 

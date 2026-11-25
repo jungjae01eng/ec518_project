@@ -71,7 +71,7 @@ class MultiTaskCameraTest(unittest.TestCase):
 
     def test_objectives_change_only_reward_and_all_three_task_parameters_update(self):
         states, rewards = [], {}
-        for objective in ('vehicle', 'signal', 'joint'):
+        for objective in ('vehicle', 'lane', 'signal', 'joint'):
             env = make_env(objective)
             before = {key: value.clone() for key, value in env.perception.state_dict().items()}
             observation, reward, done, info = env.step(np.ones(7, dtype=np.float32))
@@ -89,6 +89,7 @@ class MultiTaskCameraTest(unittest.TestCase):
                 self.assertFalse(torch.equal(value, before[key]), key)
             env.close()
         self.assertEqual(rewards['vehicle'], 1.)
+        self.assertEqual(rewards['lane'], .5)
         self.assertEqual(rewards['signal'], .5)
         self.assertAlmostEqual(rewards['joint'], 2/3)
         for state in states[1:]:
@@ -104,6 +105,25 @@ class MultiTaskCameraTest(unittest.TestCase):
         self.assertTrue(env.provider.closed)
         with self.assertRaises(RuntimeError):
             env.reset()
+
+    def test_lane_only_requires_known_cells_and_allows_absent_signals(self):
+        env = make_env('lane', CaptureProvider(all_absent=True))
+        self.addCleanup(env.close)
+        _, reward, _, info = env.step(np.ones(7, dtype=np.float32))
+        self.assertEqual(reward, .5)
+        self.assertIsNone(info['evaluation']['scores']['signal'])
+
+        def unknown_lane(cases, role):
+            for case in cases:
+                case['targets']['lane_valid'].fill(False)
+                case['targets']['lane_bev'].fill(0)
+
+        unknown = make_env('lane', CaptureProvider(unknown_lane))
+        self.addCleanup(unknown.close)
+        with self.assertRaisesRegex(ValueError, 'no known lane'):
+            unknown.step(np.ones(7, dtype=np.float32))
+        self.assertEqual(unknown.perception.seen_keys, [])
+        self.assertEqual(unknown.optimizer_steps, 0)
 
     def test_empty_rig_has_no_capture_no_fitting_and_truthful_zero_camera_placeholder(self):
         env = make_env()
