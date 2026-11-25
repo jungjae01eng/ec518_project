@@ -201,7 +201,7 @@ def main(cfg):
     if cfg.experiment.get('checkpoint_every_epoch'):
         checkpoint = ModelCheckpoint(dirpath=dirpath, filename='epoch-{epoch:02d}-step-{step}',
                                      auto_insert_metric_name=False, every_n_epochs=1, save_top_k=-1,
-                                     save_on_train_epoch_end=False, save_last=True)
+                                     save_on_train_epoch_end=(cfg.trainer.limit_val_batches == 0), save_last=True)
     else:
         checkpoint = ModelCheckpoint(dirpath=dirpath, filename='model',
                                      every_n_train_steps=cfg.experiment.checkpoint_interval)

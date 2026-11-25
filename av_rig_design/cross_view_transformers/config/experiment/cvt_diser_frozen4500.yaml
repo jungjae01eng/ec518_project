@@ -1,0 +1,29 @@
+# @package _global_
+defaults:
+  - cvt_diser_six_stage1_v1
+  - _self_
+
+experiment:
+  project: diser_frozen4500_vehicle
+  uuid: ${ec518_run_id:diser-frozen4500}
+  save_dir: ${oc.env:EC518_TRAIN_OUT}
+  callbacks:
+    - _target_: av_rig_design.perception.diser_epoch_monitor.DiserEpochMonitor
+      output_dir: ${experiment.save_dir}/${experiment.uuid}
+
+data:
+  dataset_dir: ${oc.env:EC518_DATA_ROOT}/train
+  labels_dir: ${data.dataset_dir}
+  val_dir: null
+  # Native acquisition targets remain 25k/1500. The job verifies the frozen prefixes.
+  require_complete: false
+  expected_train_samples: 4500
+  expected_val_samples: null
+
+trainer:
+  max_epochs: 40
+  precision: 32
+  gradient_clip_algorithm: norm
+  enable_progress_bar: false
+  limit_val_batches: 0
+  num_sanity_val_steps: 0
