@@ -67,6 +67,28 @@ class CarlaProviderTest(unittest.TestCase):
     def canonical_fixture(self):
         return self.fixture.canonical_fixture()
 
+    def test_only_canonical_capture_receives_independent_recorded_npc_copies(self):
+        provider = self.provider()
+        provider.capture_fn = Mock(wraps=self.capture)
+        provider.capture(self.rig, 'train')
+        self.assertTrue(all('recorded_npcs' not in call.kwargs for call in provider.capture_fn.call_args_list))
+        asset, contract = self.canonical_fixture()
+        with patch.dict(sys.modules, {'av_rig_design.simulation.annotations': SimpleNamespace(CanonicalLaneTargets=asset)}):
+            provider = self.provider(canonical_annotations='verified-fixture')
+        observed = []
+
+        def capture_with_recorded_actors(*args, **kwargs):
+            records = kwargs['recorded_npcs']
+            observed.append(deepcopy(records))
+            records[0]['pose'][0][3] = 999.
+            return self.capture(*args, **kwargs)
+
+        provider.capture_fn = capture_with_recorded_actors
+        provider.capture(self.rig, 'train')
+        for spec, records in zip(self.panels['train'], observed):
+            self.assertEqual(records, contract['entries']['train:' + spec['layout_id']]['geometry']['npcs'])
+        self.assertEqual(provider.canonical_contract, contract)
+
     def test_explicit_canonical_support_is_fixed_with_separate_source_frames(self):
         asset, contract = self.canonical_fixture()
         with patch.dict(sys.modules, {'av_rig_design.simulation.annotations': SimpleNamespace(CanonicalLaneTargets=asset)}):

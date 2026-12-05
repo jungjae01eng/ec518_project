@@ -6,9 +6,9 @@ The current smoke stops at 18 decisions. It preserves the 504-decision profile, 
 
 ## Verified status
 
-Local CPU admission loaded the copied Stage1/Stage2 checkpoint pair. Both desktop servers passed RPC and actual RGB, including the first server after the second started. The local LAN-address canonical preflight then rejected a different 15-NPC layout. Ego pose, map partition, weather, world settings and static geometry matched. NPC models/poses and vehicle BEV did not. This is an unresolved scene-replay blocker. No live PPO rollout or optimizer update has passed. Remote streaming from desktop2 remains unverified because SSH authentication was unavailable.
+Local CPU admission loaded the copied Stage 1/Stage 2 checkpoint pair. Both desktop servers passed RPC and actual RGB, including the first server after the second started. Exact recorded-NPC replay then passed all three prescribed TRAIN and three design-validation captures through the original strict checks. Remote streaming from desktop2 and the live PPO rollout remain unverified because SSH authentication was unavailable.
 
-Evidence is under the local `outputs/camera_design/experiment_b/20261205_distributed/` directory. `geometry-mismatch/comparison.json` records the rejection. Its observation-only capture still called the original strict check. Do not replace canonical targets or loosen matching to pass this gate.
+Evidence is under the local `outputs/camera_design/experiment_b/20261205_distributed/` directory. `geometry-mismatch/comparison.json` preserves the original seed-only replay rejection. `replay-preflight/preflight.json` records the successful six-case replay. The capture now recreates the ordered NPC blueprints, colors and full poses recorded in the canonical scene, with physics disabled. It fails without resampling if a prescribed actor cannot spawn. Ordinary dataset collection retains its original sampler. Canonical masks, geometry tolerance and exact vehicle-target checks are unchanged.
 
 ## Simulator workstation
 
@@ -23,7 +23,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json \
   --carla-root "$PWD/assets/carla/0.9.15"
 ```
 
-The launcher checks free ports and GPU availability, starts each server in its own process group, verifies its map andRGB, and waits. Its interruption handler stops only its servers. Exactly one learner owns ticks and capture actors. Other clients must not advance these worlds during a run.
+The launcher checks free ports and GPU availability, starts each server in its own process group, verifies its map and RGB, and waits. Its interruption handler stops only its servers. Exactly one learner owns ticks and capture actors. Other clients must not advance these worlds during a run.
 
 CARLA listens on TCP 2050/2051/2052 and 2060/2061/2062. Learner RPC and camera streaming require 2050/2051 and 2060/2061. The additional endpoints are simulator internal services. No router forwarding or firewall expansion is part of this launcher. Peer reachability is verified by the actual capture preflight, not a successful ping. Inspect host firewall policy before adding any narrowly scoped allow rules for 10.210.31.208.
 
@@ -48,14 +48,14 @@ CUDA_VISIBLE_DEVICES='' bash scripts/distributed_ppo.sh check \
   --workspace "$BASE/workspace" --output "$BASE/cpu-check" --host 10.210.31.213
 ```
 
-Use a fresh `--output` for each invocation. The following preflight tests both remote maps, streaming, synchronization and strict canonical matching with CPU model admission. It currently stops at the known NPC-layout mismatch on this server pair. It never performs PPO training.
+Use a fresh `--output` for each invocation. The following preflight tests both remote maps, streaming, synchronization and strict canonical matching with CPU model admission. It never performs PPO training. Stop if any command fails.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' bash scripts/distributed_ppo.sh preflight \
   --workspace "$BASE/workspace" --output "$BASE/remote-preflight" --host 10.210.31.213
 ```
 
-After the scene-replay blocker is resolved and preflight passes, this command starts GPU learning on desktop2. It repeats admission and preflight before executing 18 decisions. It cannot progress to 36 or 504.
+After the remote preflight passes, this command starts GPU learning on desktop2. It repeats admission and preflight before executing 18 decisions. It cannot progress to 36 or 504.
 
 ```bash
 bash scripts/distributed_ppo.sh learn \

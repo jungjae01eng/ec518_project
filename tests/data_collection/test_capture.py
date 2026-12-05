@@ -310,6 +310,118 @@ class DatasetFrameObserverTests(unittest.TestCase):
             observe_dataset_frame(world, snapshot, lambda *_: dict(frame=9))
 
 
+class RecordedNpcReplayTests(unittest.TestCase):
+    """Native CARLA transforms and disconnected actor creation; no RPC or renderer."""
+
+    def setUp(self):
+        import carla
+        self.records = [dict(blueprint='vehicle.first', color='1,2,3',
+            pose=carla.Transform(carla.Location(x=10., y=-20., z=.3),
+                                 carla.Rotation(pitch=.43, yaw=108., roll=2.)).get_matrix()),
+            dict(blueprint='vehicle.second', color='253,0,9',
+            pose=carla.Transform(carla.Location(x=-17., y=30., z=.4),
+                                 carla.Rotation(pitch=-.41, yaw=-92., roll=-3.)).get_matrix())]
+        self.blueprints = {record['blueprint']: Mock(id=record['blueprint']) for record in self.records}
+        for blueprint in self.blueprints.values():
+            blueprint.has_attribute.side_effect = lambda name: name == 'color'
+        self.world = Mock()
+        self.library = self.world.get_blueprint_library.return_value
+        self.library.find.side_effect = self.blueprints.__getitem__
+        self.library.filter.side_effect = AssertionError('Replay must not enumerate blueprint choices')
+        self.world.get_map.side_effect = AssertionError('Replay must not enumerate waypoints')
+        self.actors = [Mock(id=100), Mock(id=101)]
+        self.world.spawn_actor.side_effect = self.actors
+        self.context = dict(world=self.world, actor_ids=[], actor_roles={})
+
+    def test_native_transform_roundtrip_preserves_pitch_roll_and_translation(self):
+        import carla
+        from av_rig_design.data_collection.capture import _recorded_npc_transform
+        for angles in ((.43, 108., 2.), (-.41, -92., -3.), (90., 30., 10.), (-90., -40., 20.)):
+            with self.subTest(angles=angles):
+                expected = carla.Transform(carla.Location(x=10., y=-20., z=.3),
+                    carla.Rotation(pitch=angles[0], yaw=angles[1], roll=angles[2])).get_matrix()
+                np.testing.assert_allclose(_recorded_npc_transform(expected).get_matrix(), expected,
+                                           atol=2e-4, rtol=0)
+
+    def test_replay_uses_saved_order_colors_and_poses_without_candidate_lists(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        original = deepcopy(self.records)
+        # Inverting library insertion order cannot alter identity-based lookup.
+        self.blueprints = dict(reversed(list(self.blueprints.items())))
+        self.library.find.side_effect = self.blueprints.__getitem__
+        self.assertEqual(_spawn_recorded_npcs(self.context, self.records, 2), self.actors)
+        self.assertEqual([call.args[0] for call in self.library.find.call_args_list],
+                         [record['blueprint'] for record in self.records])
+        for record, call, actor in zip(self.records, self.world.spawn_actor.call_args_list, self.actors):
+            self.assertIs(call.args[0], self.blueprints[record['blueprint']])
+            np.testing.assert_allclose(call.args[1].get_matrix(), record['pose'], atol=2e-4, rtol=0)
+            call.args[0].set_attribute.assert_called_once_with('color', record['color'])
+            actor.set_simulate_physics.assert_called_once_with(False)
+        self.assertEqual(self.records, original)
+        self.assertEqual(self.context['actor_ids'], [100, 101])
+
+    def test_missing_records_invalid_poses_and_count_fail_before_any_spawn(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        invalid = [None, [], self.records[:1]]
+        for key in ('blueprint', 'color', 'pose'):
+            changed = deepcopy(self.records)
+            del changed[1][key]
+            invalid.append(changed)
+        for field, value in (('color', '1,2,256'), ('blueprint', 'walker.person')):
+            changed = deepcopy(self.records)
+            changed[1][field] = value
+            invalid.append(changed)
+        for pose in (np.eye(3), np.full((4, 4), np.nan), np.diag([2., 1., 1., 1.]),
+                     np.diag([-1., 1., 1., 1.])):
+            changed = deepcopy(self.records)
+            changed[1]['pose'] = pose
+            invalid.append(changed)
+        for records in invalid:
+            with self.subTest(records=records), self.assertRaises(ValueError):
+                _spawn_recorded_npcs(self.context, records, 2)
+        self.world.spawn_actor.assert_not_called()
+
+    def test_empty_recording_is_explicit_and_does_not_invoke_random_sampling(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        self.assertEqual(_spawn_recorded_npcs(self.context, [], 0), [])
+        self.world.spawn_actor.assert_not_called()
+
+    def test_color_availability_must_match_and_absent_color_is_not_defaulted(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        self.records[0]['color'] = None
+        with self.assertRaisesRegex(ValueError, 'color availability'):
+            _spawn_recorded_npcs(self.context, self.records, 2)
+        self.world.spawn_actor.assert_not_called()
+        first = self.blueprints[self.records[0]['blueprint']]
+        first.has_attribute.return_value, first.has_attribute.side_effect = False, None
+        _spawn_recorded_npcs(self.context, self.records, 2)
+        first.set_attribute.assert_not_called()
+
+    def test_missing_blueprint_and_collision_never_retry_or_redraw(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        for failure in ('blueprint', 'collision'):
+            with self.subTest(failure=failure):
+                self.setUp()
+                if failure == 'blueprint':
+                    self.library.find.side_effect = [self.blueprints['vehicle.first'], RuntimeError('missing blueprint')]
+                else:
+                    self.world.spawn_actor.side_effect = [self.actors[0], RuntimeError('collision')]
+                with self.assertRaisesRegex(RuntimeError, 'missing blueprint|collision'):
+                    _spawn_recorded_npcs(self.context, self.records, 2)
+                self.assertEqual(self.library.find.call_count, 2)
+                self.assertEqual(self.world.spawn_actor.call_count, 1 if failure == 'blueprint' else 2)
+                self.assertEqual(self.context['actor_ids'], [100])
+
+    def test_physics_failure_retains_created_actor_for_existing_finally_cleanup(self):
+        from av_rig_design.data_collection.capture import _spawn_recorded_npcs
+        self.actors[0].set_simulate_physics.side_effect = RuntimeError('physics setup failure')
+        with self.assertRaisesRegex(RuntimeError, 'physics setup failure'):
+            _spawn_recorded_npcs(self.context, self.records, 2)
+        self.assertEqual(self.context['actor_ids'], [100])
+        self.assertEqual(self.context['actor_roles'], {'100': 'vehicle'})
+        self.assertEqual(self.world.spawn_actor.call_count, 1)
+
+
 class DatasetLightRestorationTests(unittest.TestCase):
     def test_original_states_are_set_once_and_confirmed_on_second_tick(self):
         from av_rig_design.data_collection.capture import _restore_dataset_light_states

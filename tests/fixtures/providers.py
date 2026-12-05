@@ -130,7 +130,8 @@ class Capture:
         self.validity_drift = False
         self.settings_drift, self.metadata_changes = False, {}
 
-    def __call__(self, client, plan, catalog, approach, rig, seed, phase, *, lane_negative_valid, frame_observer):
+    def __call__(self, client, plan, catalog, approach, rig, seed, phase, *, lane_negative_valid, frame_observer,
+                 recorded_npcs=None):
         self.calls += 1
         count, frame, world = len(rig), 100 + self.calls, client.get_world()
         governed = phase >= 0

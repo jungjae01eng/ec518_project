@@ -429,10 +429,16 @@ class CarlaCaptureProvider:
         for spec in self.panels[role]:
             approach = approaches[spec['approach_id']]
             mask = self.assets[role]['masks'][spec['approach_id']]
+            layout_key = role + ':' + spec['layout_id']
+            capture_options = {}
+            if self.canonical_annotations is not None:
+                # Replay the saved actors instead of indexing mutable CARLA lists.
+                capture_options['recorded_npcs'] = deepcopy(
+                    self.canonical_contract['entries'][layout_key]['geometry']['npcs'])
             with self.owner.ambient_lights(client, role) as ambient:
                 arrays = capture_fn(client, deepcopy(self.plan), deepcopy(catalog), deepcopy(approach),
                     rig.tolist(), spec['scene_seed'], spec['signal_state'], lane_negative_valid=mask.copy(),
-                    frame_observer=self._observe)
+                    frame_observer=self._observe, **capture_options)
             metadata = deepcopy(arrays['metadata'])
             frame = int(arrays['snapshot_frame'])
             observation = metadata.get('frame_observation')
@@ -482,7 +488,6 @@ class CarlaCaptureProvider:
                 raise ValueError('Captured governing association, presence or state readback differs')
             _visibility_group(metadata, count, eligible)
             geometry = self._geometry(arrays, metadata, approach)
-            layout_key = role + ':' + spec['layout_id']
             if self.canonical_annotations is not None:
                 arrays = self._canonical_lane(arrays, metadata, geometry, layout_key, role, episode, frame)
             target_hashes = {key: hashlib.sha256(np.asarray(arrays[key]).tobytes()).hexdigest()

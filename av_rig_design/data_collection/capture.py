@@ -179,6 +179,65 @@ def _spawn_vehicle(context, specification, pose):
     return actor
 
 
+def _recorded_npc_transform(matrix):
+    """Invert CARLA's actor-to-world matrix; locations are metres, angles degrees."""
+    import carla
+    pose = np.asarray(matrix, np.float64)
+    if (pose.shape != (4, 4) or not np.isfinite(pose).all()
+            or not np.allclose(pose[3], [0., 0., 0., 1.], atol=2e-4, rtol=0)
+            or not np.allclose(pose[:3, :3].T @ pose[:3, :3], np.eye(3), atol=2e-4, rtol=0)
+            or not np.isclose(np.linalg.det(pose[:3, :3]), 1., atol=2e-4, rtol=0)):
+        raise ValueError('Recorded NPC pose must be a finite rigid CARLA 4x4 transform')
+    # Invert the CARLA convention also used by scene.ClientSideBoundingBoxes.
+    horizontal = np.hypot(pose[0, 0], pose[1, 0])
+    pitch = np.arctan2(pose[2, 0], horizontal)
+    if horizontal > 1e-6:
+        yaw = np.arctan2(pose[1, 0], pose[0, 0])
+        roll = np.arctan2(-pose[2, 1], pose[2, 2])
+    else:
+        # At vertical pitch, yaw and roll are coupled; choose equivalent zero roll.
+        yaw, roll = np.arctan2(-pose[0, 1], pose[1, 1]), 0.
+    transform = carla.Transform(carla.Location(x=float(pose[0, 3]), y=float(pose[1, 3]),
+                                               z=float(pose[2, 3])),
+        carla.Rotation(pitch=float(np.degrees(pitch)), yaw=float(np.degrees(yaw)),
+                       roll=float(np.degrees(roll))))
+    if not np.allclose(transform.get_matrix(), pose, atol=2e-4, rtol=0):
+        raise ValueError('Recorded NPC pose cannot roundtrip through CARLA at the geometry tolerance')
+    return transform
+
+
+def _spawn_recorded_npcs(context, records, requested_npcs):
+    """Recreate the canonical static actors in saved order, without sampling retries."""
+    if not isinstance(records, list) or len(records) != requested_npcs:
+        raise ValueError('Recorded NPC count differs from the declared scene count')
+    poses = []
+    # Reject incomplete records before any recorded actor is created.
+    for record in records:
+        if (not isinstance(record, dict) or set(record) != {'blueprint', 'color', 'pose'}
+                or not isinstance(record['blueprint'], str) or not record['blueprint'].startswith('vehicle.')
+                or record['color'] is not None and not isinstance(record['color'], str)):
+            raise ValueError('Recorded NPC requires its exact blueprint, color and world pose')
+        if record['color'] is not None:
+            components = record['color'].split(',')
+            if (len(components) != 3 or any(not part.isdecimal() or not 0 <= int(part) <= 255
+                                          for part in components)):
+                raise ValueError('Recorded NPC color must contain three integer RGB values')
+        poses.append(_recorded_npc_transform(record['pose']))
+    world, npcs = context['world'], []
+    for record, pose in zip(records, poses):
+        blueprint = world.get_blueprint_library().find(record['blueprint'])
+        if blueprint.has_attribute('color') != (record['color'] is not None):
+            raise ValueError('Recorded NPC color availability differs from its blueprint')
+        if record['color'] is not None:
+            blueprint.set_attribute('color', record['color'])
+        # The saved pose already includes spawn clearance. Registration precedes
+        # physics setup so the existing finally cleanup owns even a partial spawn.
+        npc = _register(context, world.spawn_actor(blueprint, pose), 'vehicle')
+        npc.set_simulate_physics(False)
+        npcs.append(npc)
+    return npcs
+
+
 def validate_matched_cases(cases):
     """Reject changing geometry or labels while allowing different rendered pixels."""
     if len(cases) != 3 or [int(c['targets']['signal_state'][0]) for c in cases] != [0, 1, 2]:
@@ -681,11 +740,13 @@ def observe_dataset_frame(world, snapshot, observer):
 
 
 def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, signal_state,
-                           lane_negative_valid=None, cleanup_record=None, frame_observer=None):
+                           lane_negative_valid=None, cleanup_record=None, frame_observer=None,
+                           recorded_npcs=None):
     """Capture one static scene/rig with current vehicle, paint and signal labels.
 
     This is EC518 research data. It does not reproduce DISeR's moving traffic.
     Every created actor belongs to this capture; a finally block restores the world.
+    Only canonical replay supplies recorded_npcs; ordinary collection keeps its sampler.
     """
     import carla
     from av_rig_design.simulation import carla as sim
@@ -739,30 +800,37 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
         pose = waypoint.transform
         pose.location.z += plan['scene']['spawn_clearance_m']
         ego = _spawn_vehicle(context, dict(blueprint='vehicle.tesla.model3'), pose)
-        blueprints = [bp for bp in world.get_blueprint_library().filter('vehicle.*')
-                      if bp.has_attribute('number_of_wheels') and int(bp.get_attribute('number_of_wheels')) == 4]
-        nearby = [wp for wp in road_map.generate_waypoints(3.)
-                  if 5. < wp.transform.location.distance(waypoint.transform.location) < plan['scene']['npc_radius_m']]
-        npc_min, npc_max = plan['scene']['npc_count']
-        requested_npcs = int(rng.integers(npc_min, npc_max + 1))
-        npcs = []
-        for index in rng.permutation(len(nearby)):
-            if len(npcs) == requested_npcs:
-                break
-            blueprint = blueprints[int(rng.integers(len(blueprints)))]
-            if blueprint.has_attribute('color'):
-                blueprint.set_attribute('color', ','.join(map(str, rng.integers(0, 256, 3))))
-            npc_pose = nearby[int(index)].transform
-            npc_pose.location.z += plan['scene']['spawn_clearance_m']
-            try:
-                npc = world.spawn_actor(blueprint, npc_pose)
-            except RuntimeError:
-                continue
-            _register(context, npc, 'vehicle')
-            npc.set_simulate_physics(False)
-            npcs.append(npc)
-        if len(npcs) != requested_npcs:
-            raise RuntimeError(f'Only {len(npcs)}/{requested_npcs} static traffic actors could spawn')
+        if recorded_npcs is None:
+            blueprints = [bp for bp in world.get_blueprint_library().filter('vehicle.*')
+                          if bp.has_attribute('number_of_wheels') and int(bp.get_attribute('number_of_wheels')) == 4]
+            nearby = [wp for wp in road_map.generate_waypoints(3.)
+                      if 5. < wp.transform.location.distance(waypoint.transform.location) < plan['scene']['npc_radius_m']]
+            npc_min, npc_max = plan['scene']['npc_count']
+            requested_npcs = int(rng.integers(npc_min, npc_max + 1))
+            npcs = []
+            for index in rng.permutation(len(nearby)):
+                if len(npcs) == requested_npcs:
+                    break
+                blueprint = blueprints[int(rng.integers(len(blueprints)))]
+                if blueprint.has_attribute('color'):
+                    blueprint.set_attribute('color', ','.join(map(str, rng.integers(0, 256, 3))))
+                npc_pose = nearby[int(index)].transform
+                npc_pose.location.z += plan['scene']['spawn_clearance_m']
+                try:
+                    npc = world.spawn_actor(blueprint, npc_pose)
+                except RuntimeError:
+                    continue
+                _register(context, npc, 'vehicle')
+                npc.set_simulate_physics(False)
+                npcs.append(npc)
+            if len(npcs) != requested_npcs:
+                raise RuntimeError(f'Only {len(npcs)}/{requested_npcs} static traffic actors could spawn')
+        else:
+            # A seed cannot recreate historical CARLA list ordering. Use the
+            # pinned actors, while retaining the original scene-count RNG draw.
+            npc_min, npc_max = plan['scene']['npc_count']
+            requested_npcs = int(rng.integers(npc_min, npc_max + 1))
+            npcs = _spawn_recorded_npcs(context, recorded_npcs, requested_npcs)
         cameras, _ = sim.get_cameras(rig, None, rig[0][-1], world, plan['camera']['width'],
             plan['camera']['height'], ego, None, False,
             on_spawn=lambda actor, role: _register(context, actor, role))
@@ -866,6 +934,8 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
         # Live optimization may need extra matched-scene evidence before cleanup.
         # The existing collector supplies no observer and follows its original path.
         observation = observe_dataset_frame(world, snapshot, frame_observer)
+        if recorded_npcs is not None:
+            metadata['npc_placement'] = 'canonical_recorded_v1'
         if observation is not None:
             metadata['frame_observation'] = observation
         result = dict(image=np.asarray(rgb, np.uint8).transpose(0, 3, 1, 2),

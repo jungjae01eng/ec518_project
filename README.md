@@ -297,4 +297,4 @@ See [`tests/README.md`](tests/README.md) for individual categories and prerequis
 
 ## Distributed local PPO
 
-The [two-workstation smoke instructions](docs/distributed_ppo.md) separate CARLA rendering from the PM/PPO learner and retain the existing 18-decision experiment settings. Both local servers render successfully. Exact canonical NPC replay and remote learner execution remain unresolved.
+The [two-workstation smoke instructions](docs/distributed_ppo.md) separate CARLA rendering from the PM/PPO learner and retain the existing 18-decision experiment settings. Both local servers render successfully, and recorded NPC replay passes the original strict checks for all six prescribed captures. Remote streaming from bu-desktop2 and the 18-decision learner run remain pending.
