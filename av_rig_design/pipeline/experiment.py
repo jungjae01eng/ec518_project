@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from time import perf_counter
+from time import perf_counter, time
 
 import numpy as np
 import yaml
@@ -111,6 +111,22 @@ def _close_preserving_error(resource, primary_error=None):
         print('Resource cleanup also failed: ' + repr(cleanup_error), file=sys.stderr)
 
 
+def sensor_diagnostic_writer(path, *, phase='learning'):
+    """Return a lazy per-event JSONL writer; construction never creates output.
+
+    Closing each append flushes evidence even when the current capture fails.
+    Simulation frame time stays in the event; recorded_at_unix is wall time.
+    """
+    path = Path(path)
+    def record(event):
+        value = dict(event, phase=phase, recorded_at_unix=time())
+        line = json.dumps(value, allow_nan=False)
+        with path.open('a') as stream:
+            stream.write(line + '\n')
+            stream.flush()
+    return record
+
+
 def load_run_settings(path, config):
     """Read explicit development-run inputs; this function does no model or RPC work.
 
@@ -125,9 +141,15 @@ def load_run_settings(path, config):
     required = {'version', 'dataset_root', 'panels', 'canonical_annotations',
         'perception_checkpoint', 'policy_initializer', 'pm_schedule', 'chunk_timesteps',
         'stop_timesteps', 'perception_device', 'policy_device', 'output', 'resume', 'server'}
-    if (not isinstance(settings, dict) or set(settings) != required
+    optional = {'sensor_receive_timeout'}
+    if (not isinstance(settings, dict) or not required <= set(settings) or set(settings) - required - optional
             or type(settings['version']) is not int or settings['version'] != 1):
         raise ValueError('Expected complete version-1 bounded run settings')
+    if 'sensor_receive_timeout' in settings:
+        budget = settings['sensor_receive_timeout']
+        if (isinstance(budget, bool) or not isinstance(budget, (int, float))
+                or not np.isfinite(budget) or budget <= 0):
+            raise ValueError('Sensor receive timeout must be a finite positive number')
     for key in ('dataset_root', 'panels', 'canonical_annotations', 'perception_checkpoint',
                 'policy_initializer', 'output', 'resume'):
         value = settings[key]
@@ -211,9 +233,13 @@ def _load_components(config, settings, device):
     owner_class = FixedMapCarlaOwners if 'validation_port' in settings['server'] else ExclusiveCarlaOwner
     owner = owner_class(maps=maps, **settings['server'])
     try:
+        capture_options = {}
+        if 'sensor_receive_timeout' in settings:
+            capture_options = dict(sensor_receive_timeout=settings['sensor_receive_timeout'],
+                sensor_diagnostics=sensor_diagnostic_writer(Path(settings['output']) / 'sensor-waits.jsonl'))
         provider = CarlaCaptureProvider.from_dataset(settings['dataset_root'], settings['panel_specification'],
             owner, single_cam=config['environment']['single_cam'],
-            canonical_annotations=settings['canonical_annotations'])
+            canonical_annotations=settings['canonical_annotations'], **capture_options)
     except BaseException as error:
         _close_preserving_error(owner, error)
         raise
@@ -289,6 +315,8 @@ def _prepare_run(config, settings, *, components=None, admission=False):
             pm_schedule=deepcopy(schedule), chunk_timesteps=settings['chunk_timesteps'],
             devices={key: settings[key] for key in ('perception_device', 'policy_device')},
             scope='injected_cpu_fixture' if fixture else 'bounded_live_development')
+        if 'sensor_receive_timeout' in settings:
+            provenance['runtime_capture'] = dict(sensor_receive_timeout=settings['sensor_receive_timeout'])
         model = None
         if admission or settings['resume'] is None:
             model = PPO('MultiInputPolicy', DummyVecEnv([lambda: environment]),

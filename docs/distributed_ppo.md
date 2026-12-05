@@ -6,7 +6,7 @@ The current smoke stops at 18 decisions. It preserves the 504-decision profile, 
 
 ## Verified status
 
-Local CPU admission loaded the copied Stage 1/Stage 2 checkpoint pair. Both desktop servers passed RPC and actual RGB, including the first server after the second started. Exact recorded-NPC replay then passed all three prescribed TRAIN and three design-validation captures through the original strict checks. Remote streaming from desktop2 and the live PPO rollout remain unverified because SSH authentication was unavailable.
+Local CPU admission loaded the copied Stage 1/Stage 2 checkpoint pair. Both desktop servers passed RPC and actual RGB, including the first server after the second started. Exact recorded-NPC replay passed all three prescribed TRAIN and three design-validation captures locally and remotely from desktop2. The first remote learner attempt then timed out receiving an overhead annotation frame. No complete live PPO rollout has passed yet.
 
 Evidence is under the local `outputs/camera_design/experiment_b/20261205_distributed/` directory. `geometry-mismatch/comparison.json` preserves the original seed-only replay rejection. `replay-preflight/preflight.json` records the successful six-case replay. The capture now recreates the ordered NPC blueprints, colors and full poses recorded in the canonical scene, with physics disabled. It fails without resampling if a prescribed actor cannot spawn. Ordinary dataset collection retains its original sampler. Canonical masks, geometry tolerance and exact vehicle-target checks are unchanged.
 
@@ -61,6 +61,32 @@ After the remote preflight passes, this command starts GPU learning on desktop2.
 bash scripts/distributed_ppo.sh learn \
   --workspace "$BASE/workspace" --output "$BASE/smoke18" --host 10.210.31.213
 ```
+
+### Bounded waits on a slow connection
+
+The simulator workstation's current Ethernet link is 100 Mb/s. To allow delayed delivery, pass `--sensor-receive-timeout 120` to both preflight and learning. This gives all sensors for one simulation frame a shared 120-second receive budget starting after its synchronous tick returns. It changes neither the frozen dataset configuration nor the selected frames, camera resolution, annotations, or training schedule. A missing or future frame still fails the run, with no automatic decision retry.
+
+For a fresh attempt from the original checkpoint pair, use new output directories. The following block stops if preflight fails and starts GPU learning only after it succeeds.
+
+```bash
+(
+set -e
+cd "$HOME/project/ec518_project"
+git pull --ff-only
+BASE="$PWD/outputs/camera_design/experiment_b/20261205_distributed"
+export EC518_PYTHON="$PWD/.venv/bin/python"
+CUDA_VISIBLE_DEVICES='' bash scripts/distributed_ppo.sh preflight \
+  --workspace "$BASE/workspace" --output "$BASE/remote-preflight-deadline120" \
+  --host 10.210.31.213 --sensor-receive-timeout 120
+bash scripts/distributed_ppo.sh learn \
+  --workspace "$BASE/workspace" --output "$BASE/smoke18-deadline120" \
+  --host 10.210.31.213 --sensor-receive-timeout 120
+)
+```
+
+Sensor timings and failures are flushed to `sensor-waits.jsonl` beside preflight logs and under `run/` during learning. Records identify the scene, sensor, requested frame, warmup iteration and elapsed wait. The deadline is also recorded in run settings and checkpoint provenance. Omitting the option retains the existing receive behavior. Do not edit the generation configuration to change a transport timeout.
+
+The 120-second path passed a local live check of all six cases, with 36 synchronized frames and 756 successful sensor receives. The remote retry over the 100 Mb/s link remains pending. See the local `outputs/camera_design/experiment_b/20261205_distributed/deadline120-verification.json` receipt for timings and regression results.
 
 ## Results and measurement
 

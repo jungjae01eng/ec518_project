@@ -144,6 +144,68 @@ class SharedExperimentTest(unittest.TestCase):
                 with self.subTest(port=port), self.assertRaises(ValueError):
                     load_run_settings(path, config)
 
+    def test_sensor_receive_budget_is_optional_positive_finite_and_not_boolean(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            self.assertNotIn('sensor_receive_timeout', settings)
+            path = Path(directory) / 'run-settings.json'
+            raw = json.loads(path.read_text())
+            for budget in (True, False, None, 0, -1, float('inf'), float('nan'), '120'):
+                raw['sensor_receive_timeout'] = budget
+                path.write_text(json.dumps(raw))
+                with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, 'Sensor receive'):
+                    load_run_settings(path, config)
+            raw['sensor_receive_timeout'] = 120.
+            path.write_text(json.dumps(raw))
+            self.assertEqual(load_run_settings(path, config)['sensor_receive_timeout'], 120.)
+
+    def test_budget_provenance_is_separate_and_admission_still_writes_nothing(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            baseline = admit_run(config, settings, components=fixture_components())
+            settings['sensor_receive_timeout'] = 120.
+            enabled = admit_run(config, settings, components=fixture_components())
+            expected = deepcopy(baseline['provenance'])
+            self.assertNotIn('runtime_capture', expected)
+            expected['runtime_capture'] = dict(sensor_receive_timeout=120.)
+            self.assertEqual(enabled['provenance'], expected)
+            self.assertFalse(Path(settings['output']).exists())
+
+    def test_loader_diagnostic_callback_is_lazy_and_flushes_each_event(self):
+        from av_rig_design.pipeline.experiment import _load_components
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            plan = dict(splits={role: dict(map_name='Town01') for role in ('train', 'val')})
+            for enabled in (False, True):
+                if enabled:
+                    settings['sensor_receive_timeout'] = 120.
+                with patch('av_rig_design.perception.cvt.load_multitask_from_stage2', return_value=TinyPM()), \
+                        patch('av_rig_design.simulation.labels.load_dataset_plan', return_value=plan), \
+                        patch('av_rig_design.simulation.provider.ExclusiveCarlaOwner'), \
+                        patch('av_rig_design.simulation.provider.CarlaCaptureProvider.from_dataset') as factory:
+                    _load_components(config, settings, 'cpu')
+                self.assertFalse(Path(settings['output']).exists())
+                options = factory.call_args.kwargs
+                if not enabled:
+                    self.assertNotIn('sensor_receive_timeout', options)
+                    self.assertNotIn('sensor_diagnostics', options)
+                else:
+                    self.assertEqual(options['sensor_receive_timeout'], 120.)
+                    # Native execution creates the output before any capture.
+                    Path(settings['output']).mkdir()
+                    path = Path(settings['output']) / 'sensor-waits.jsonl'
+                    callback = options['sensor_diagnostics']
+                    for status in ('received', 'timeout'):
+                        callback(dict(event='sensor_wait', status=status, role='train', scene_id='case0'))
+                        rows = [json.loads(line) for line in path.read_text().splitlines()]
+                        self.assertEqual(rows[-1]['status'], status)
+                        self.assertEqual(rows[-1]['phase'], 'learning')
+                        self.assertGreater(rows[-1]['recorded_at_unix'], 0)
+                    self.assertEqual(len(rows), 2)
+
     def test_annotation_mode_requires_an_explicit_manifest_and_preserves_fresh_default(self):
         config = load_experiment_config(ROOT / 'shared_experiment_b.yaml')
         self.assertEqual(describe_config(config)['target_protocol'], 'fresh_same_frame_v1')

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from av_rig_design.simulation.provider import ExclusiveCarlaOwner, FixedMapCarlaOwners
+from av_rig_design.simulation.provider import CarlaCaptureProvider, ExclusiveCarlaOwner, FixedMapCarlaOwners
 from tests.fixtures.providers import LifecycleWorld, LifecycleClient, make_provider_fixture
 
 
@@ -66,6 +66,59 @@ class CarlaProviderTest(unittest.TestCase):
 
     def canonical_fixture(self):
         return self.fixture.canonical_fixture()
+
+    def test_sensor_runtime_options_preserve_canonical_provenance_and_frozen_plan(self):
+        asset, contract = self.canonical_fixture()
+        events, budgets, callbacks = [], [], []
+        plan_before = deepcopy(self.plan)
+        with patch.dict(sys.modules, {'av_rig_design.simulation.annotations': SimpleNamespace(CanonicalLaneTargets=asset)}):
+            default = self.provider(canonical_annotations='verified-fixture')
+            provider = self.provider(canonical_annotations='verified-fixture',
+                sensor_receive_timeout=120., sensor_diagnostics=events.append)
+        self.assertEqual(provider.provenance, default.provenance)
+        self.assertEqual(provider.canonical_contract, contract)
+
+        def capture_with_runtime(*args, **kwargs):
+            budgets.append(kwargs.pop('sensor_receive_timeout'))
+            callbacks.append(kwargs.pop('sensor_diagnostics'))
+            return self.capture(*args, **kwargs)
+
+        provider.capture_fn = capture_with_runtime
+        provider.capture(self.rig, 'train')
+        # Invoke after the loop too: each callback must retain its own case IDs.
+        for callback in callbacks:
+            callback(dict(event='sensor_wait', status='received', role='untrusted'))
+        self.assertEqual(budgets, [120.] * len(self.panels['train']))
+        self.assertEqual([event['scene_id'] for event in events], [case['scene_id'] for case in self.panels['train']])
+        self.assertTrue(all(event['role'] == 'train' for event in events))
+        self.assertEqual(provider.plan, plan_before)
+        self.assertEqual(self.plan, plan_before)
+        self.assertEqual(provider.provenance, default.provenance)
+
+    def test_default_capture_adds_no_sensor_options_and_from_dataset_forwards_optin(self):
+        provider = self.provider()
+        provider.capture_fn = Mock(wraps=self.capture)
+        provider.capture(self.rig, 'train')
+        for call in provider.capture_fn.call_args_list:
+            self.assertNotIn('sensor_receive_timeout', call.kwargs)
+            self.assertNotIn('sensor_diagnostics', call.kwargs)
+        events = []
+        with patch('av_rig_design.simulation.provider._read_assets',
+                   return_value=(self.plan, self.assets, {'test_double': True})):
+            configured = CarlaCaptureProvider.from_dataset('/fixture', self.panels, self.owner,
+                sensor_receive_timeout=120., sensor_diagnostics=events.append)
+        self.assertEqual(configured.sensor_receive_timeout, 120.)
+        self.assertEqual(configured.provenance, provider.provenance)
+        configured.sensor_diagnostics({'event': 'probe'})
+        self.assertEqual(events, [{'event': 'probe'}])
+
+    def test_invalid_sensor_options_are_rejected_without_capture(self):
+        for budget in (True, False, 0, -1, float('inf'), float('nan'), '120'):
+            with self.subTest(budget=budget), self.assertRaisesRegex(ValueError, 'Sensor receive'):
+                self.provider(sensor_receive_timeout=budget)
+        with self.assertRaisesRegex(ValueError, 'Sensor diagnostics'):
+            self.provider(sensor_diagnostics='not callable')
+        self.assertEqual(self.capture.calls, 0)
 
     def test_only_canonical_capture_receives_independent_recorded_npc_copies(self):
         provider = self.provider()

@@ -10,6 +10,7 @@ from copy import deepcopy
 import fcntl
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -236,10 +237,15 @@ def provider(args, canonical=None):
     maps = {role: plan['splits'][split]['map_name'] for role, split in
             (('train', 'train'), ('design_validation', 'val'))}
     owner = FixedMapCarlaOwners(host=args.host, port=2050, validation_port=2060, maps=maps, owned=True)
+    options = {}
+    if getattr(args, 'sensor_receive_timeout', None) is not None:
+        from av_rig_design.pipeline.experiment import sensor_diagnostic_writer
+        options = dict(sensor_receive_timeout=args.sensor_receive_timeout,
+            sensor_diagnostics=sensor_diagnostic_writer(args.output / 'sensor-waits.jsonl', phase='preflight'))
     try:
         return CarlaCaptureProvider.from_dataset(args.workspace / 'inputs/scenes',
             json.loads((args.workspace / 'inputs/panels.json').read_text()), owner,
-            single_cam=False, canonical_annotations=canonical)
+            single_cam=False, canonical_annotations=canonical, **options)
     except BaseException:
         owner.close()
         raise
@@ -296,7 +302,7 @@ def prepare(args):
 
 def run_settings(args):
     """Keep the authorized18-decision run and original504-decision PM schedule."""
-    return dict(version=1, dataset_root=str(args.workspace / 'inputs/scenes'),
+    settings = dict(version=1, dataset_root=str(args.workspace / 'inputs/scenes'),
         panels=str(args.workspace / 'inputs/panels.json'),
         canonical_annotations=str(args.workspace / 'inputs/canonical/manifest.json'),
         perception_checkpoint=str(args.workspace / 'assets/checkpoints/stage2.ckpt'),
@@ -305,6 +311,9 @@ def run_settings(args):
         chunk_timesteps=18, stop_timesteps=18, perception_device='cuda', policy_device='cuda',
         output=str(args.output / 'run'), resume=None,
         server=dict(host=args.host, port=2050, validation_port=2060, owned=True))
+    if getattr(args, 'sensor_receive_timeout', None) is not None:
+        settings['sensor_receive_timeout'] = args.sensor_receive_timeout
+    return settings
 
 
 def load_inputs(args):
@@ -327,14 +336,18 @@ def preflight(args):
     primary = None
     try:
         rig = yaml.safe_load((args.workspace / 'inputs/distributed_profile.yaml').read_text())['references']['fixed_rig']
-        counts = {}
+        counts, capture_seconds = {}, {}
         for role in ('train', 'design_validation'):
+            capture_started = time.monotonic()
             cases = live.capture(rig, role)
+            capture_seconds[role] = time.monotonic() - capture_started
             if len(cases) != 3:
                 raise ValueError('Expected three prescribed signal phases')
             counts[role] = len(cases)
         write_json(args.output / 'preflight.json', dict(status='canonical_capture_passed',
-            host=args.host, seconds=time.monotonic() - start, cases=counts))
+            host=args.host, seconds=time.monotonic() - start, cases=counts,
+            capture_seconds=capture_seconds,
+            sensor_receive_timeout=getattr(args, 'sensor_receive_timeout', None)))
     except BaseException as error:
         primary = error
         raise
@@ -377,7 +390,14 @@ def main():
     parser.add_argument('--host', help='Explicit remote CARLA host for learner/preparation')
     parser.add_argument('--carla-root', type=Path, help='Local CARLA0.9.15 installation, server mode only')
     parser.add_argument('--launch-method', choices=('direct', 'shell'), default='direct')
+    parser.add_argument('--sensor-receive-timeout', type=float,
+                        help='Shared wall-clock receive budget per frame in seconds; leaves the frozen plan unchanged')
     args = parser.parse_args()
+    if args.sensor_receive_timeout is not None:
+        if not math.isfinite(args.sensor_receive_timeout) or args.sensor_receive_timeout <= 0:
+            parser.error('--sensor-receive-timeout must be finite and positive')
+        if args.command == 'servers':
+            parser.error('--sensor-receive-timeout belongs to the learner, not server startup')
     args.workspace, args.output = args.workspace.expanduser().resolve(), args.output.expanduser().resolve()
     if args.command == 'servers':
         if args.carla_root is None:

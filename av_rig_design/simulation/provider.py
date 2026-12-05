@@ -253,20 +253,30 @@ class CarlaCaptureProvider:
 
     @classmethod
     def from_dataset(cls, dataset_root, panels, capture_owner, *, plan_path=None, single_cam=False,
-                     canonical_annotations=None):
+                     canonical_annotations=None, sensor_receive_timeout=None, sensor_diagnostics=None):
         plan, assets, provenance = _read_assets(dataset_root, plan_path)
         return cls(plan, assets, panels, capture_owner, provenance=provenance, single_cam=single_cam,
-                   canonical_annotations=canonical_annotations)
+                   canonical_annotations=canonical_annotations, sensor_receive_timeout=sensor_receive_timeout,
+                   sensor_diagnostics=sensor_diagnostics)
 
     def __init__(self, plan, assets, panels, capture_owner, *, provenance, single_cam=False, capture_fn=None,
-                 canonical_annotations=None):
+                 canonical_annotations=None, sensor_receive_timeout=None, sensor_diagnostics=None):
         if set(assets) != set(ROLES) or set(panels) != set(ROLES):
             raise ValueError('Declare only separate TRAIN and design-validation capture panels')
         if any(not callable(getattr(capture_owner, method, None))
                for method in ('client_for', 'ambient_lights', 'close')):
             raise ValueError('A sole lifecycle and ambient-light owner is required')
+        if sensor_receive_timeout is not None and (
+                isinstance(sensor_receive_timeout, bool) or not isinstance(sensor_receive_timeout, Real)
+                or not np.isfinite(sensor_receive_timeout) or sensor_receive_timeout <= 0):
+            raise ValueError('Sensor receive timeout must be a finite positive number')
+        if sensor_diagnostics is not None and not callable(sensor_diagnostics):
+            raise ValueError('Sensor diagnostics must be a callable or None')
         self.plan, self.assets, self.panels = deepcopy(plan), deepcopy(assets), deepcopy(panels)
         self.owner, self.single_cam, self.capture_fn = capture_owner, bool(single_cam), capture_fn
+        # Runtime transport settings do not alter the frozen data contract or its
+        # canonical provenance. The runner records an opted-in budget separately.
+        self.sensor_receive_timeout, self.sensor_diagnostics = sensor_receive_timeout, sensor_diagnostics
         self.canonical_annotations, self.canonical_contract = None, None
         self._closed, self._failed, self._layouts = False, False, {}
         self.partitions = {role: [] for role in ROLES}
@@ -431,6 +441,12 @@ class CarlaCaptureProvider:
             mask = self.assets[role]['masks'][spec['approach_id']]
             layout_key = role + ':' + spec['layout_id']
             capture_options = {}
+            if self.sensor_receive_timeout is not None:
+                capture_options['sensor_receive_timeout'] = self.sensor_receive_timeout
+            if self.sensor_diagnostics is not None:
+                def record_sensor(event, role=role, scene=spec['scene_id'], layout=spec['layout_id']):
+                    self.sensor_diagnostics(dict(event, role=role, scene_id=scene, layout_id=layout))
+                capture_options['sensor_diagnostics'] = record_sensor
             if self.canonical_annotations is not None:
                 # Replay the saved actors instead of indexing mutable CARLA lists.
                 capture_options['recorded_npcs'] = deepcopy(

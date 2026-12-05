@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from importlib.metadata import version as package_version
 import json
+from numbers import Real
 from pathlib import Path
 import queue
 import resource
@@ -739,19 +740,84 @@ def observe_dataset_frame(world, snapshot, observer):
     return dict(evidence, frame=frame)
 
 
+def _capture_dataset_frame(world, plan, cameras, teachers, auxiliary, iteration, *,
+                           sensor_receive_timeout=None, sensor_diagnostics=None):
+    """Tick once, receive all matching modalities, and verify the unchanged snapshot."""
+    from av_rig_design.simulation import carla as sim
+    frame = world.tick(plan['timeout'])
+    started = monotonic() if sensor_receive_timeout is not None or sensor_diagnostics is not None else None
+    deadline = None if sensor_receive_timeout is None else started + sensor_receive_timeout
+    frame_context = dict(iteration=iteration, capture_iterations=plan['warmup_frames'] + 1,
+        warmup=iteration < plan['warmup_frames'], shared_deadline=deadline is not None,
+        receive_budget_seconds=plan['timeout'] if deadline is None else sensor_receive_timeout)
+
+    def report(record):
+        sensor_diagnostics(dict(frame_context, **record))
+
+    diagnostics = report if sensor_diagnostics is not None else None
+    receive_options = {}
+    render_options = {}
+    if deadline is not None or diagnostics is not None:
+        receive_options = dict(deadline=deadline, diagnostics=diagnostics)
+        render_options = dict(receive_deadline=deadline, sensor_diagnostics=diagnostics)
+
+    def annotations(sensors, group):
+        images = []
+        for sensor, frames in sensors:
+            options = receive_options
+            if receive_options:
+                options = dict(receive_options, sensor=dict(
+                    sensor_label=group + '_' + sensor.type_id.rsplit('.', 1)[-1],
+                    sensor_id=int(sensor.id), sensor_type=sensor.type_id))
+            images.append(sim.receive_frame(frames, frame, plan['timeout'], **options))
+        return images
+
+    snapshot, primary_error = None, None
+    try:
+        # One opt-in deadline includes RGB decoding and every annotation queue.
+        rgb, _, measurements = sim.render(cameras, None, 0, True, False, frame=frame,
+            timeout=plan['timeout'], return_measurements=True, **render_options)
+        teacher_images = annotations(teachers, 'teacher')
+        view_annotations = [annotations(pair, f'rig_{index}') for index, pair in enumerate(auxiliary)]
+        snapshot = world.get_snapshot()
+        if snapshot.frame != frame:
+            raise RuntimeError('Another client advanced the dataset world')
+        return frame, rgb, measurements, teacher_images, view_annotations, snapshot
+    except BaseException as error:
+        primary_error = error
+        raise
+    finally:
+        if diagnostics is not None:
+            record = dict(event='sensor_frame', target_frame=int(frame),
+                actual_frame=None if snapshot is None else int(snapshot.frame),
+                status='received' if primary_error is None else 'failed', wait_seconds=monotonic()-started,
+                sensor_count=len(cameras) + len(teachers) + sum(map(len, auxiliary)))
+            if primary_error is not None:
+                record['error'] = repr(primary_error)
+            sim._report_sensor_diagnostic(diagnostics, record, primary_error)
+
+
 def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, signal_state,
                            lane_negative_valid=None, cleanup_record=None, frame_observer=None,
-                           recorded_npcs=None):
+                           recorded_npcs=None, sensor_receive_timeout=None, sensor_diagnostics=None):
     """Capture one static scene/rig with current vehicle, paint and signal labels.
 
     This is EC518 research data. It does not reproduce DISeR's moving traffic.
     Every created actor belongs to this capture; a finally block restores the world.
     Only canonical replay supplies recorded_npcs; ordinary collection keeps its sampler.
+    An explicit sensor timeout bounds the complete receive phase after each tick;
+    None retains the original timeout separately for each sensor queue.
     """
     import carla
     from av_rig_design.simulation import carla as sim
     from av_rig_design.simulation.labels import (dataset_signal_visibility, lane_coverage, resolve_dataset_signal,
                                      static_vehicle_boxes_to_ego)
+    if (sensor_receive_timeout is not None and (isinstance(sensor_receive_timeout, bool)
+            or not isinstance(sensor_receive_timeout, Real) or not np.isfinite(sensor_receive_timeout)
+            or sensor_receive_timeout <= 0)):
+        raise ValueError('Sensor receive timeout must be a finite positive number or None')
+    if sensor_diagnostics is not None and not callable(sensor_diagnostics):
+        raise ValueError('Sensor diagnostics must be a callable or None')
     started = monotonic()
     world = client.get_world()
     if world.get_map().name.split('/')[-1] != catalog['map_name']:
@@ -842,16 +908,10 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
         teachers = _dataset_teacher_sensors(context, plan, waypoint)
         setup_done = monotonic()
         # Drain every modality on every tick to bound sensor queues during warmup.
-        for _ in range(plan['warmup_frames'] + 1):
-            frame = world.tick(plan['timeout'])
-            rgb, _, measurements = sim.render(cameras, None, 0, True, False, frame=frame,
-                                              timeout=plan['timeout'], return_measurements=True)
-            teacher_images = [sim.receive_frame(frames, frame, plan['timeout']) for _, frames in teachers]
-            view_annotations = [[sim.receive_frame(frames, frame, plan['timeout']) for _, frames in pair]
-                                for pair in auxiliary]
-            snapshot = world.get_snapshot()
-            if snapshot.frame != frame:
-                raise RuntimeError('Another client advanced the dataset world')
+        for iteration in range(plan['warmup_frames'] + 1):
+            frame, rgb, measurements, teacher_images, view_annotations, snapshot = _capture_dataset_frame(
+                world, plan, cameras, teachers, auxiliary, iteration,
+                sensor_receive_timeout=sensor_receive_timeout, sensor_diagnostics=sensor_diagnostics)
         capture_done = monotonic()
         boxes, intrinsics, extrinsics, metadata = sim._normal_frame_record(ego, npcs, cameras, measurements, snapshot)
         npc_boxes = np.asarray(boxes, np.float64).reshape(-1, 4, 8)

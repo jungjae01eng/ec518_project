@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+import queue
 from types import SimpleNamespace
 import tempfile
 import unittest
@@ -308,6 +309,174 @@ class DatasetFrameObserverTests(unittest.TestCase):
         world.get_snapshot.return_value = snapshot
         with self.assertRaisesRegex(ValueError, 'different frame'):
             observe_dataset_frame(world, snapshot, lambda *_: dict(frame=9))
+
+
+class SensorReceiveDeadlineTests(unittest.TestCase):
+    """Exercise real decoding and queue admission with deterministic elapsed time."""
+
+    def frame_fixture(self, arrivals):
+        clock = SimpleNamespace(seconds=0.)
+        queues = []
+
+        def sensor(identifier, kind, arrival):
+            image = SimpleNamespace(frame=23, width=2, height=1,
+                                    raw_data=bytes([1, 2, 3, 255, 4, 5, 6, 255]))
+            frames = Mock()
+
+            def receive(timeout):
+                if arrival - clock.seconds > timeout:
+                    clock.seconds += timeout
+                    raise queue.Empty
+                clock.seconds = max(clock.seconds, arrival)
+                return image
+
+            frames.get.side_effect = receive
+            queues.append(frames)
+            return SimpleNamespace(id=identifier, type_id='sensor.camera.' + kind), frames
+
+        rgb, rgb_queue = sensor(10, 'rgb', arrivals[0])
+        cameras = [dict(cam=rgb, queue=rgb_queue)]
+        teachers = [sensor(20 + index, kind, arrivals[1 + index])
+                    for index, kind in enumerate(('rgb', 'semantic_segmentation', 'depth'))]
+        auxiliary = [[sensor(30, 'semantic_segmentation', arrivals[4]), sensor(31, 'depth', arrivals[5])]]
+        world = Mock()
+
+        def tick(timeout):
+            clock.seconds += 100.  # RPC time must not consume the receive budget.
+            return 23
+
+        world.tick.side_effect = tick
+        world.get_snapshot.return_value = SimpleNamespace(frame=23)
+        return SimpleNamespace(clock=clock, queues=queues, world=world, cameras=cameras,
+                               teachers=teachers, auxiliary=auxiliary,
+                               plan=dict(timeout=30., warmup_frames=5))
+
+    def capture_frame(self, fixture, **options):
+        from av_rig_design.data_collection import capture
+        from av_rig_design.simulation import carla as sim
+        with patch.object(capture, 'monotonic', lambda: fixture.clock.seconds), \
+             patch.object(sim, 'monotonic', lambda: fixture.clock.seconds):
+            return capture._capture_dataset_frame(fixture.world, fixture.plan, fixture.cameras,
+                fixture.teachers, fixture.auxiliary, iteration=1, **options)
+
+    def test_one_deadline_after_tick_covers_rgb_teachers_aux_and_late_matching_frame(self):
+        fixture = self.frame_fixture([110., 145., 160., 180., 200., 219.])
+        events = []
+        result = self.capture_frame(fixture, sensor_receive_timeout=120., sensor_diagnostics=events.append)
+        fixture.world.tick.assert_called_once_with(30.)
+        # Teacher RGB takes35seconds, beyond the old individual30second timeout.
+        self.assertEqual([item.get.call_args.kwargs['timeout'] for item in fixture.queues],
+                         [120., 110., 75., 60., 40., 20.])
+        self.assertEqual([event['wait_seconds'] for event in events], [10., 35., 15., 20., 20., 19., 119.])
+        self.assertEqual([event['sensor_label'] for event in events[:-1]],
+                         ['rig_0_rgb', 'teacher_rgb', 'teacher_semantic_segmentation',
+                          'teacher_depth', 'rig_0_semantic_segmentation', 'rig_0_depth'])
+        self.assertTrue(all(event['actual_frame'] == 23 and event['status'] == 'received' for event in events))
+        self.assertTrue(all(event['receive_budget_seconds'] == 120. and event['shared_deadline'] for event in events))
+        self.assertTrue(all(event['iteration'] == 1 and event['capture_iterations'] == 6 and event['warmup']
+                            for event in events))
+        np.testing.assert_array_equal(result[1][0], [[[3, 2, 1], [6, 5, 4]]])
+        self.assertEqual(events[-1]['sensor_count'], 6)
+
+    def test_last_sensor_exhausts_shared_budget_without_getting_another120seconds(self):
+        fixture = self.frame_fixture([110., 145., 160., 180., 200., 221.])
+        events = []
+        with self.assertRaisesRegex(TimeoutError, 'rig_0_depth') as raised:
+            self.capture_frame(fixture, sensor_receive_timeout=120., sensor_diagnostics=events.append)
+        self.assertIsInstance(raised.exception.__cause__, queue.Empty)
+        self.assertEqual(fixture.clock.seconds, 220.)
+        fixture.queues[-1].get.assert_called_once_with(timeout=20.)
+        fixture.world.get_snapshot.assert_not_called()
+        self.assertEqual(events[-2]['status'], 'timeout')
+        self.assertIsNone(events[-2]['last_received_frame'])
+        self.assertEqual(events[-1]['status'], 'failed')
+        self.assertEqual(events[-1]['wait_seconds'], 120.)
+
+    def test_default_and_diagnostics_only_keep_independent30second_queue_budgets(self):
+        for enabled in (False, True):
+            with self.subTest(diagnostics=enabled):
+                fixture = self.frame_fixture([120., 140., 160., 180., 200., 219.])
+                options, events = {}, []
+                if enabled:
+                    options['sensor_diagnostics'] = events.append
+                self.capture_frame(fixture, **options)
+                self.assertTrue(all(item.get.call_args.kwargs['timeout'] == 30. for item in fixture.queues))
+                self.assertEqual(fixture.clock.seconds, 219.)
+                if enabled:
+                    self.assertTrue(all(not event['shared_deadline'] for event in events))
+        fixture = self.frame_fixture([110., 145., 160., 180., 200., 219.])
+        with self.assertRaisesRegex(TimeoutError, 'No RGB callback'):
+            self.capture_frame(fixture)
+        self.assertEqual(fixture.clock.seconds, 140.)
+
+    def test_receive_rejects_future_frames_and_records_discarded_stale_frames(self):
+        from av_rig_design.simulation import carla as sim
+        for received, expected_status in ((23, 'received'), (24, 'future_frame')):
+            frames, events = queue.Queue(), []
+            frames.put(SimpleNamespace(frame=21))
+            frames.put(SimpleNamespace(frame=22))
+            frames.put(SimpleNamespace(frame=received))
+            with self.subTest(received=received), patch.object(sim, 'monotonic', return_value=0.):
+                if received == 23:
+                    self.assertEqual(sim.receive_frame(frames, 23, 30., deadline=120., diagnostics=events.append).frame, 23)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'advanced to24|advanced to 24'):
+                        sim.receive_frame(frames, 23, 30., deadline=120., diagnostics=events.append)
+            self.assertEqual(events[0]['status'], expected_status)
+            self.assertEqual(events[0]['stale_frames'], 2)
+            self.assertEqual(events[0]['last_received_frame'], received)
+
+    def test_shared_deadline_rejects_a_matching_callback_returned_after_expiry(self):
+        from av_rig_design.simulation import carla as sim
+        for shared in (False, True):
+            clock, events = SimpleNamespace(seconds=0.), []
+            frames = Mock()
+
+            def late_return(timeout):
+                clock.seconds = 121.
+                return SimpleNamespace(frame=23)
+
+            frames.get.side_effect = late_return
+            options = dict(deadline=120.) if shared else {}
+            with self.subTest(shared=shared), patch.object(sim, 'monotonic', lambda: clock.seconds):
+                if shared:
+                    with self.assertRaisesRegex(TimeoutError, 'within the budget'):
+                        sim.receive_frame(frames, 23, 30., diagnostics=events.append, **options)
+                else:
+                    self.assertEqual(sim.receive_frame(frames, 23, 30., diagnostics=events.append).frame, 23)
+            self.assertEqual(events[0]['status'], 'timeout' if shared else 'received')
+
+    def test_real_empty_queue_keeps_timeout_primary_when_diagnostics_writer_fails(self):
+        from av_rig_design.simulation import carla as sim
+        writer = Mock(side_effect=OSError('diagnostic disk failure'))
+        with patch.object(sim.sys, 'stderr') as stderr, self.assertRaises(TimeoutError) as raised:
+            sim.receive_frame(queue.Queue(), 23, .001, diagnostics=writer,
+                              sensor=dict(sensor_label='teacher_depth', sensor_id=5,
+                                          sensor_type='sensor.camera.depth'))
+        self.assertIsInstance(raised.exception.__cause__, queue.Empty)
+        self.assertEqual(writer.call_args.args[0]['status'], 'timeout')
+        self.assertIn('diagnostic disk failure', ''.join(call.args[0] for call in stderr.write.call_args_list))
+
+    def test_frame_summary_writer_failure_preserves_original_receive_timeout(self):
+        fixture = self.frame_fixture([110., 145., 160., 180., 200., 221.])
+
+        def writer(event):
+            if event['status'] in ('timeout', 'failed'):
+                raise OSError('diagnostic disk failure')
+
+        with patch('sys.stderr'), self.assertRaisesRegex(TimeoutError, 'rig_0_depth') as raised:
+            self.capture_frame(fixture, sensor_receive_timeout=120., sensor_diagnostics=writer)
+        self.assertIsInstance(raised.exception.__cause__, queue.Empty)
+
+    def test_invalid_receive_options_fail_before_world_access(self):
+        from av_rig_design.data_collection.capture import capture_dataset_sample
+        client = Mock()
+        for value in (0, -1, float('inf'), float('nan'), True, '120'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                capture_dataset_sample(client, {}, {}, {}, [], 0, 0, sensor_receive_timeout=value)
+        with self.assertRaises(ValueError):
+            capture_dataset_sample(client, {}, {}, {}, [], 0, 0, sensor_diagnostics=True)
+        client.get_world.assert_not_called()
 
 
 class RecordedNpcReplayTests(unittest.TestCase):

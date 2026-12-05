@@ -110,6 +110,20 @@ class DistributedStartupTest(unittest.TestCase):
         self.assertEqual(settings['pm_schedule']['total_steps'], 1512)
         self.assertEqual(settings['server'], dict(host='192.168.1.213', port=2050, validation_port=2060, owned=True))
         self.assertIsNone(settings['resume'])
+        self.assertNotIn('sensor_receive_timeout', settings)
+        args.sensor_receive_timeout = 120.
+        extended = launch.run_settings(args)
+        self.assertEqual(extended.pop('sensor_receive_timeout'), 120.)
+        self.assertEqual(extended, settings)
+
+    def test_invalid_sensor_receive_deadline_is_rejected_before_execution(self):
+        for value in ('0', '-1', 'nan', 'inf'):
+            with self.subTest(value=value):
+                result = subprocess.run([sys.executable, '-B', str(Path(launch.__file__)),
+                    'preflight', '--workspace', '/unused', '--output', '/unused',
+                    '--host', 'remote', '--sensor-receive-timeout', value], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('must be finite and positive', result.stderr)
 
     def test_term_during_remote_capture_closes_provider_without_process_signals(self):
         # Deliver the real signal inside a fake capture, exercising the learner

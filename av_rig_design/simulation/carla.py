@@ -35,21 +35,60 @@ def _load_legacy_dependencies():
     _LEGACY_LOADED = True
 
 
-def receive_frame(sensor_queue, frame, timeout):
-    """Discard stale callbacks and reject future frames with a bounded wait."""
-    deadline = monotonic() + timeout
-    while True:
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError(f'No RGB callback for simulation frame {frame}')
-        try:
-            image = sensor_queue.get(timeout=remaining)
-        except queue.Empty as error:
-            raise TimeoutError(f'No RGB callback for simulation frame {frame}') from error
-        if image.frame == frame:
-            return image
-        if image.frame > frame:
-            raise RuntimeError(f'Sensor advanced to {image.frame}, expected {frame}; check tick owner')
+def _report_sensor_diagnostic(callback, record, primary_error):
+    """Keep a sensor failure primary if its diagnostic destination also fails."""
+    try:
+        callback(record)
+    except Exception as error:
+        if primary_error is None:
+            raise
+        print('Sensor diagnostics also failed: ' + repr(error), file=sys.stderr)
+
+
+def receive_frame(sensor_queue, frame, timeout, *, deadline=None, diagnostics=None, sensor=None):
+    """Match one exact frame, optionally sharing a deadline across all frame sensors."""
+    started = monotonic()
+    shared_deadline = deadline is not None
+    deadline = started + timeout if deadline is None else deadline
+    identity = {} if sensor is None else sensor
+    label = identity.get('sensor_label', 'RGB')
+    last_frame, stale_frames, actual_frame, primary_error = None, 0, None, None
+    status = 'error'
+    try:
+        while True:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f'No {label} callback for simulation frame {frame}')
+            try:
+                image = sensor_queue.get(timeout=remaining)
+            except queue.Empty as error:
+                raise TimeoutError(f'No {label} callback for simulation frame {frame}') from error
+            last_frame = int(image.frame)
+            # An opt-in frame budget also bounds a callback returned after its wait.
+            # The default path retains its original per-queue receive semantics.
+            if shared_deadline and monotonic() > deadline:
+                raise TimeoutError(f'No {label} callback within the budget for simulation frame {frame}')
+            if image.frame == frame:
+                status, actual_frame = 'received', int(image.frame)
+                return image
+            if image.frame > frame:
+                status = 'future_frame'
+                raise RuntimeError(f'Sensor advanced to {image.frame}, expected {frame}; check tick owner')
+            stale_frames += 1
+    except BaseException as error:
+        if isinstance(error, TimeoutError):
+            status = 'timeout'
+        primary_error = error
+        raise
+    finally:
+        if diagnostics is not None:
+            finished = monotonic()
+            record = dict(identity, event='sensor_wait', target_frame=int(frame), status=status,
+                wait_seconds=finished-started, remaining_budget_seconds=max(0., deadline-finished),
+                stale_frames=stale_frames, last_received_frame=last_frame, actual_frame=actual_frame)
+            if primary_error is not None:
+                record['error'] = repr(primary_error)
+            _report_sensor_diagnostic(diagnostics, record, primary_error)
 
 
 def _scalar_attributes(value):
@@ -217,14 +256,20 @@ def _cleanup_known_capture(context, completed, primary_error, timeout):
 
 
 def render(cameras, display, current_ix, headless, filter_occluded,
-           frame=None, timeout=30.0, return_measurements=False):
+           frame=None, timeout=30.0, return_measurements=False,
+           receive_deadline=None, sensor_diagnostics=None):
     _load_legacy_dependencies()
     img_data = []
     depth_data_1 = []
     measurements = []
     #depth_data_2 = []
-    for cam in cameras:
-        image = (receive_frame(cam['queue'], frame, timeout) if frame is not None
+    for index, cam in enumerate(cameras):
+        receive_options = {}
+        if receive_deadline is not None or sensor_diagnostics is not None:
+            receive_options = dict(deadline=receive_deadline, diagnostics=sensor_diagnostics,
+                sensor=dict(sensor_label=f'rig_{index}_rgb', sensor_id=int(cam['cam'].id),
+                            sensor_type=cam['cam'].type_id))
+        image = (receive_frame(cam['queue'], frame, timeout, **receive_options) if frame is not None
                  else cam['queue'].get(timeout=timeout))
         measurements.append(dict(rgb=image))
         array = np.frombuffer(image.raw_data, dtype=np.dtype("uint8"))
@@ -234,7 +279,12 @@ def render(cameras, display, current_ix, headless, filter_occluded,
         img_data.append(array.copy())
     if filter_occluded:
         for index, cam in enumerate(cameras):
-            image = (receive_frame(cam['depth_q'], frame, timeout) if frame is not None
+            receive_options = {}
+            if receive_deadline is not None or sensor_diagnostics is not None:
+                receive_options = dict(deadline=receive_deadline, diagnostics=sensor_diagnostics,
+                    sensor=dict(sensor_label=f'rig_{index}_depth', sensor_id=int(cam['depth_cam'].id),
+                                sensor_type=cam['depth_cam'].type_id))
+            image = (receive_frame(cam['depth_q'], frame, timeout, **receive_options) if frame is not None
                      else cam['depth_q'].get(timeout=timeout))
             measurements[index]['depth_frame'] = int(image.frame)
             image.convert(carla.ColorConverter.Depth)
