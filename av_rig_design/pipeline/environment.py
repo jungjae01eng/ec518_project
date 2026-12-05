@@ -32,7 +32,7 @@ class MultiTaskCameraEnv(gym.Env):
 
     def __init__(self, perception, optimizer, scheduler, provider, objective='vehicle',
                  reward_weights=None, episode_len=6, single_cam=False,
-                 updates_per_case=1, cam_threshold=.5, allow_replay=False):
+                 updates_per_case=1, cam_threshold=.5, allow_replay=False, loss_coefficients=None):
         super().__init__()
         # Reject an absent or misleading rendering boundary before any model update.
         if provider is None or getattr(provider, 'kind', None) not in ('live', 'replay'):
@@ -68,6 +68,12 @@ class MultiTaskCameraEnv(gym.Env):
         self.perception, self.optimizer, self.scheduler, self.provider = perception, optimizer, scheduler, provider
         self.objective, self.episode_len, self.single_cam = objective, episode_len, bool(single_cam)
         self.updates_per_case, self.cam_threshold = updates_per_case, cam_threshold
+        self.loss_coefficients = (dict.fromkeys(TASKS, 1.) if loss_coefficients is None
+                                  else dict(loss_coefficients))
+        if (set(self.loss_coefficients) != set(TASKS)
+                or any(type(value) not in (int, float) or not np.isfinite(value) or value <= 0
+                       for value in self.loss_coefficients.values())):
+            raise ValueError('Declare a finite positive coefficient for every supervised task')
         self.ranges, self.fixed = camera_action_spec(self.single_cam)
         self.action_space = spaces.Box(-1., 1., shape=(len(self.ranges),), dtype=np.float32)
         self.observation_space = spaces.Dict(dict(
@@ -97,7 +103,7 @@ class MultiTaskCameraEnv(gym.Env):
                     updates_per_case=self.updates_per_case, cam_threshold=self.cam_threshold,
                     provider_kind=self.provider.kind, provider_provenance=deepcopy(self.provider.provenance),
                     partitions={key: sorted(values) for key, values in self.partitions.items()},
-                    timing='design_validation_before_training', loss_coefficients=dict.fromkeys(TASKS, 1.))
+                    timing='design_validation_before_training', loss_coefficients=dict(self.loss_coefficients))
         # Preserve the legacy fresh checkpoint contract byte-for-byte in structure.
         contract = getattr(self.provider, 'canonical_contract', None)
         if contract is not None:
@@ -213,7 +219,9 @@ class MultiTaskCameraEnv(gym.Env):
             for case in training:
                 inputs, targets = _tensor_case(case, next(self.perception.parameters()).device)
                 for _ in range(self.updates_per_case):
-                    reports.append(supervised_update(self.perception, inputs, targets, self.optimizer, self.scheduler))
+                    reports.append(supervised_update(
+                        self.perception, inputs, targets, self.optimizer, self.scheduler,
+                        loss_coefficients=self.loss_coefficients))
                     self.optimizer_steps += 1
             info.update(evaluation=evaluation, training=reports,
                         training_scene_ids=[case['metadata'].get('scene_id', case['metadata'].get('sample_id')) for case in training],

@@ -66,9 +66,10 @@ def build_multitask_from_stage1(checkpoint_path, expected_manifests=None):
     return MultiTaskPerception(load_backbone(str(path)))
 
 
-def load_multitask_from_stage2(checkpoint_path, device='cpu'):
+def load_multitask_from_stage2(checkpoint_path, device='cpu', *, stage1_checkpoint_path=None):
     """Load native Stage 2 PM weights for inference or a fresh adaptation run.
 
+    A relocated Stage 1 asset must match the donor SHA-256 saved by Stage 2.
     The retained Stage 1 asset reconstructs the existing architecture. Native
     optimizer/scheduler state is deliberately not restored; continuing native
     training or a coupled PPO run uses its respective full-state resume path.
@@ -103,6 +104,10 @@ def load_multitask_from_stage2(checkpoint_path, device='cpu'):
         expected_digest = contract.sources.get('initialization_checkpoint_sha256')
         if expected_digest is None:
             raise ValueError('Native Stage 2 source contract must pin the retained Stage 1 checkpoint')
+    if stage1_checkpoint_path is not None:
+        if expected_digest is None:
+            raise ValueError('An explicit Stage 1 checkpoint path requires the saved donor SHA-256')
+        stage1_path = Path(stage1_checkpoint_path).expanduser()
     stage1_digest = _sha256(stage1_path)
     if expected_digest is not None and stage1_digest != expected_digest:
         raise ValueError('Retained Stage 1 checkpoint differs from the native source contract')

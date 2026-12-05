@@ -119,6 +119,31 @@ class SharedExperimentTest(unittest.TestCase):
                 self.assertEqual(description['objective'], objective)
                 self.assertFalse(description['configuration_complete'])
 
+    def test_vehicle_lane_profile_preserves_the_declared_search_and_three_losses(self):
+        config = load_experiment_config(ROOT / 'shared_experiment_b_vehicle_lane_504.yaml')
+        self.assertEqual(config['ppo'], dict(n_steps=18, batch_size=6, n_epochs=10,
+                                            learning_rate=.0003, seed=2022))
+        self.assertEqual(config['budget']['search_timesteps'], 504)
+        self.assertEqual(config['environment']['reward_weights'], dict(vehicle=.5, lane=.5, signal=0.))
+        self.assertEqual(config['perception']['loss_coefficients'], dict(vehicle=1., lane=.01, signal=.001))
+        self.assertEqual(config['environment']['updates_per_case'], 1)
+        self.assertEqual(config['environment']['episode_len'], 6)
+
+    def test_remote_settings_accept_separate_blocks_and_reject_overlap(self):
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            fixture_settings(directory, config)
+            path = Path(directory) / 'run-settings.json'
+            raw = json.loads(path.read_text())
+            raw['server'] = dict(host='remote-fixture', port=2050, validation_port=2060, owned=True)
+            path.write_text(json.dumps(raw))
+            self.assertEqual(load_run_settings(path, config)['server'], raw['server'])
+            for port in (2050, 2051, 2052, 2040, 2041, 2042, True):
+                raw['server']['validation_port'] = port
+                path.write_text(json.dumps(raw))
+                with self.subTest(port=port), self.assertRaises(ValueError):
+                    load_run_settings(path, config)
+
     def test_annotation_mode_requires_an_explicit_manifest_and_preserves_fresh_default(self):
         config = load_experiment_config(ROOT / 'shared_experiment_b.yaml')
         self.assertEqual(describe_config(config)['target_protocol'], 'fresh_same_frame_v1')
@@ -211,6 +236,28 @@ class SharedExperimentTest(unittest.TestCase):
             owner.return_value.close.assert_called_once()
             self.assertIn("RuntimeError('owner cleanup unverified')", stderr.getvalue())
             self.assertFalse(Path(settings['output']).exists())
+
+    def test_two_server_loader_relocates_donor_and_single_server_keeps_legacy_loading(self):
+        from av_rig_design.pipeline.experiment import _load_components
+
+        config = self.bounded_profile()
+        with tempfile.TemporaryDirectory() as directory:
+            settings = fixture_settings(directory, config)
+            plan = dict(splits={role: dict(map_name=town) for role, town in
+                               (('train', 'Town03_Opt'), ('val', 'Town05_Opt'))})
+            for separate in (False, True):
+                if separate:
+                    settings['server'].update(validation_port=2610)
+                with patch('av_rig_design.perception.cvt.load_multitask_from_stage2', return_value=TinyPM()) as load, \
+                        patch('av_rig_design.simulation.labels.load_dataset_plan', return_value=plan), \
+                        patch('av_rig_design.simulation.provider.ExclusiveCarlaOwner') as single, \
+                        patch('av_rig_design.simulation.provider.FixedMapCarlaOwners') as fixed, \
+                        patch('av_rig_design.simulation.provider.CarlaCaptureProvider.from_dataset'):
+                    _load_components(config, settings, 'cpu')
+                    extra = dict(stage1_checkpoint_path=settings['policy_initializer']) if separate else {}
+                    load.assert_called_once_with(settings['perception_checkpoint'], device='cpu', **extra)
+                    (fixed if separate else single).assert_called_once()
+                    (single if separate else fixed).assert_not_called()
 
     def test_cleanup_failure_without_an_earlier_error_remains_fatal(self):
         config = self.bounded_profile()
@@ -494,6 +541,30 @@ class SharedExperimentTest(unittest.TestCase):
             with (Path(resumed['output']) / 'checkpoint-00000004' / 'policy.zip').open('rb') as stream:
                 resumed_policy = PPO.load(stream, device='cpu')
             assert_equal(self, full_policy.policy.state_dict(), resumed_policy.policy.state_dict())
+
+    def test_weighted_deployment_losses_and_resume_match_uninterrupted_run(self):
+        config = self.bounded_profile()
+        weights = dict(vehicle=1., lane=.01, signal=.001)
+        config['perception']['loss_coefficients'] = weights
+        with tempfile.TemporaryDirectory() as directory, predictable_placement():
+            full, half, resumed = continuation_settings(directory, config)
+            execute_predecessor(config, full, half)
+            summary = execute_run(config, resumed, components=fixture_components())
+            expected = torch.load(Path(full['output']) / 'checkpoint-00000004' / 'training.pt', map_location='cpu')
+            actual = torch.load(Path(resumed['output']) / 'checkpoint-00000004' / 'training.pt', map_location='cpu')
+            assert_equal(self, expected['perception'], actual['perception'])
+            assert_equal(self, expected['environment'], actual['environment'])
+            records = [json.loads(line) for line in (Path(resumed['output']) / 'transitions.jsonl').read_text().splitlines()]
+            measured_capture = sum(sum(row['capture_seconds'].values()) for row in records)
+            self.assertGreater(measured_capture, 0)
+            self.assertAlmostEqual(summary['chunks'][0]['timing_seconds']['capture'], measured_capture)
+            self.assertGreater(summary['chunks'][0]['timing_seconds']['ppo_update'], 0)
+            self.assertTrue(all('capture_seconds' not in row['information'] for row in records))
+            reports = [report for row in records for report in row['information']['training']]
+            self.assertTrue(reports)
+            for report in reports:
+                weighted = sum(weights[task] * report['per_sample'][task][0] for task in weights)
+                self.assertAlmostEqual(report['loss'], weighted, places=6)
 
     def test_loaded_policy_features_survive_construction_and_coupled_resume(self):
         config = self.bounded_profile()

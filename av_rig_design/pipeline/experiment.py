@@ -47,8 +47,12 @@ def load_experiment_config(path, objective=None):
     if (set(weights) != {'vehicle', 'signal', 'lane'} or
             any(not np.isfinite(value) or value < 0 for value in weights.values()) or sum(weights.values()) <= 0):
         raise ValueError('Declare finite nonnegative weights for all reward components')
+    coefficients = config['perception']['loss_coefficients']
     if (config['perception']['architecture'] != 'MultiTaskPerception'
-            or config['perception']['loss_coefficients'] != dict(vehicle=1., signal=1., lane=1.)):
+            or not isinstance(coefficients, dict)
+            or set(coefficients) != {'vehicle', 'signal', 'lane'}
+            or any(type(value) not in (int, float) or not np.isfinite(value) or value <= 0
+                   for value in coefficients.values())):
         raise ValueError('Every objective uses the same PM and all three supervised losses')
     # Unchosen research budgets stay explicit; preparation is not an execution gate.
     ppo = config['ppo']
@@ -174,28 +178,38 @@ def load_run_settings(path, config):
         if not isinstance(settings[key], str) or re.fullmatch(r'cpu|cuda(?::[0-9]+)?', settings[key]) is None:
             raise ValueError('Declare cpu or an explicit CUDA device: ' + key)
     server = settings['server']
-    if (not isinstance(server, dict) or set(server) != {'host', 'port', 'owned'}
+    if (not isinstance(server, dict) or set(server) not in ({'host', 'port', 'owned'}, {'host', 'port', 'owned', 'validation_port'})
             or not isinstance(server['host'], str) or not server['host'].strip()
             or type(server['port']) is not int or not 1 <= server['port'] <= 65533
             or any(port in (2040, 2041, 2042) for port in range(server['port'], server['port'] + 3))
             or server['owned'] is not True):
         raise ValueError('Declare exclusive ownership of a non-collection CARLA server')
+    if 'validation_port' in server:
+        validation_port = server.get('validation_port')
+        if (type(validation_port) is not int or not 1 <= validation_port <= 65533
+                or abs(validation_port - server['port']) < 3
+                or any(endpoint in (2040, 2041, 2042)
+                       for endpoint in range(validation_port, validation_port + 3))):
+            raise ValueError('Use a separate non-collection port block for validation CARLA')
     return settings
 
 
 def _load_components(config, settings, device):
     """Use the native PM handoff and existing live provider without connecting."""
-    from av_rig_design.simulation.provider import CarlaCaptureProvider, ExclusiveCarlaOwner
+    from av_rig_design.simulation.provider import CarlaCaptureProvider, ExclusiveCarlaOwner, FixedMapCarlaOwners
     # Defer model and simulator imports until explicit run admission.
     from av_rig_design.perception.cvt import load_multitask_from_stage2
     from av_rig_design.camera_design.policy_features import BEVFeatureExtractor
     from av_rig_design.simulation.labels import load_dataset_plan
 
-    perception = load_multitask_from_stage2(settings['perception_checkpoint'], device=device)
+    relocated = ({'stage1_checkpoint_path': settings['policy_initializer']}
+                 if 'validation_port' in settings['server'] else {})
+    perception = load_multitask_from_stage2(settings['perception_checkpoint'], device=device, **relocated)
     plan = load_dataset_plan(Path(settings['dataset_root']) / 'generation_config.yaml')
     maps = {role: plan['splits'][split]['map_name'] for role, split in
             (('train', 'train'), ('design_validation', 'val'))}
-    owner = ExclusiveCarlaOwner(maps=maps, **settings['server'])
+    owner_class = FixedMapCarlaOwners if 'validation_port' in settings['server'] else ExclusiveCarlaOwner
+    owner = owner_class(maps=maps, **settings['server'])
     try:
         provider = CarlaCaptureProvider.from_dataset(settings['dataset_root'], settings['panel_specification'],
             owner, single_cam=config['environment']['single_cam'],
@@ -216,13 +230,22 @@ class _LedgerCameraEnv(MultiTaskCameraEnv):
 
     def step(self, action):
         decision, started = self.steps + 1, perf_counter()
+        self.capture_seconds = dict(train=0., design_validation=0.)
         observation, reward, done, info = super().step(action)
         self.transitions.append(dict(episode_decision=decision, action=np.asarray(action).tolist(),
             reward=float(reward), terminal=bool(done), information=deepcopy(info),
             capture_queries=len(info.get('training_scene_ids', [])) + len(info.get('validation_scene_ids', [])),
             pm_updates=info['optimizer_steps_after'] - info['optimizer_steps_before'],
+            capture_seconds=dict(self.capture_seconds),
             seconds=perf_counter() - started))
         return observation, reward, done, info
+
+    def _capture(self, role):
+        # Includes remote RGB transfer, labels, and provider checks; excludes PM fitting.
+        started = perf_counter()
+        cases = super()._capture(role)
+        self.capture_seconds[role] += perf_counter() - started
+        return cases
 
 
 def _prepare_run(config, settings, *, components=None, admission=False):
@@ -253,7 +276,8 @@ def _prepare_run(config, settings, *, components=None, admission=False):
             total_steps=schedule['total_steps'], div_factor=10, pct_start=.3,
             final_div_factor=10, cycle_momentum=False)
         environment = _LedgerCameraEnv(perception, optimizer, scheduler, provider,
-            allow_replay=fixture, **config['environment'])
+            allow_replay=fixture, loss_coefficients=config['perception']['loss_coefficients'],
+            **config['environment'])
         # Preserve the loaded encoder in every objective. Actor/critic and extra
         # policy convolutions keep their default PyTorch initialization instead
         # of PPO recursively applying orthogonal initialization to all modules.
@@ -353,7 +377,8 @@ def execute_run(config, settings, *, components=None):
             while model.num_timesteps < settings['stop_timesteps']:
                 before, chunk_started = model.num_timesteps, perf_counter()
                 environment.transitions.clear()
-                learn_multitask_chunk(model, settings['chunk_timesteps'])
+                timing = {}
+                learn_multitask_chunk(model, settings['chunk_timesteps'], timing=timing)
                 if len(environment.transitions) != settings['chunk_timesteps']:
                     raise RuntimeError('Transition ledger does not match the completed PPO chunk')
                 checkpoint = save_multitask_checkpoint(output / ('checkpoint-%08d' % model.num_timesteps), model, provenance)
@@ -364,7 +389,9 @@ def execute_run(config, settings, *, components=None):
                     updates += record['pm_updates']
                 ledger.flush()
                 chunks.append(dict(timesteps=model.num_timesteps, optimizer_steps=environment.optimizer_steps,
-                    checkpoint=str(checkpoint), seconds=perf_counter() - chunk_started))
+                    checkpoint=str(checkpoint), seconds=perf_counter() - chunk_started,
+                    timing_seconds=dict(timing, capture=sum(sum(row['capture_seconds'].values())
+                                                           for row in environment.transitions))))
         summary = dict(status='completed_bounded_run', scope=provenance['scope'],
             initial_timesteps=completed, timesteps=model.num_timesteps, optimizer_steps=environment.optimizer_steps,
             pm_updates_this_run=updates, capture_queries_this_run=queries, chunks=chunks,

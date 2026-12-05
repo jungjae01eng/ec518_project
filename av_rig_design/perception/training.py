@@ -11,7 +11,7 @@ import torch
 from .losses import multitask_loss
 
 
-def supervised_update(model, inputs, targets, optimizer, scheduler=None):
+def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss_coefficients=None):
     """Perform exactly one optimizer step and always return to evaluation mode."""
     model.train()
     try:
@@ -19,6 +19,14 @@ def supervised_update(model, inputs, targets, optimizer, scheduler=None):
         optimizer.zero_grad(set_to_none=True)
         predictions = model(inputs)
         loss, per_sample = multitask_loss(predictions, targets)
+        if loss_coefficients is not None:
+            lane_count = targets['lane_valid'].flatten(1).any(1).sum().clamp_min(1)
+            signal_count = targets['signal_eligible'].bool().sum().clamp_min(1)
+            loss = (
+                loss_coefficients['vehicle'] * per_sample['vehicle'].mean()
+                + loss_coefficients['lane'] * (per_sample['lane'].sum() / lane_count)
+                + loss_coefficients['signal'] * (per_sample['signal'].sum() / signal_count)
+            )
         if not torch.isfinite(loss):
             raise FloatingPointError('Nonfinite multi-task loss')
         loss.backward()

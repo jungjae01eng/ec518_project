@@ -7,6 +7,7 @@ from pathlib import Path
 import random
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -92,6 +93,31 @@ def make_policy(environment, presence_bias=2.):
 
 
 class SharedCheckpointTest(unittest.TestCase):
+    def test_optional_chunk_timing_preserves_policy_pm_and_random_state(self):
+        results = []
+        with patch('torch.cuda.synchronize') as synchronize:
+            for timed in (False, True):
+                environment = make_environment()
+                model = make_policy(environment)
+                timing = {} if timed else None
+                learn_multitask_chunk(model, 2, timing=timing)
+                results.append(dict(policy=deepcopy(model.policy.state_dict()),
+                    policy_optimizer=deepcopy(model.policy.optimizer.state_dict()),
+                    perception=deepcopy(environment.perception.state_dict()),
+                    pm_optimizer=deepcopy(environment.optimizer.state_dict()),
+                    pm_schedule=deepcopy({key: value for key, value in environment.scheduler.state_dict().items()
+                                          if not callable(value)}),
+                    torch_rng=torch.get_rng_state(), numpy_rng=np.random.get_state(),
+                    python_rng=random.getstate(), updates=environment.optimizer_steps,
+                    timesteps=model.num_timesteps))
+                if timed:
+                    self.assertEqual(set(timing), {'rollout', 'ppo_update'})
+                    self.assertGreater(timing['rollout'], 0)
+                    self.assertGreater(timing['ppo_update'], 0)
+                environment.close()
+            synchronize.assert_not_called()
+        assert_equal(self, results[0], results[1])
+
     def test_intervening_empty_step_or_reset_invalidates_completed_chunk(self):
         for transition in ('step', 'reset'):
             with self.subTest(transition=transition):

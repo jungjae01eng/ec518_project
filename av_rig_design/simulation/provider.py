@@ -195,6 +195,57 @@ def _read_assets(dataset_root, plan_path=None):
     return plan, assets, provenance
 
 
+class _PinnedCarlaOwner(ExclusiveCarlaOwner):
+    """Use an already loaded world and refuse any map switch during capture."""
+
+    def client_for(self, role):
+        if role not in ROLES or self.closed or self.active or self.unverified:
+            raise RuntimeError('Invalid or concurrent fixed-map capture request')
+        if self.client is None:
+            factory = self.client_factory
+            if factory is None:
+                import carla
+                factory = carla.Client
+            self.client = factory(self.host, self.port)
+            self.client.set_timeout(self.timeout)
+        if self.client.get_server_version() != '0.9.15':
+            raise RuntimeError('The fixed-map provider requires CARLA 0.9.15')
+        world = self.client.get_world()
+        _empty_async(world)
+        if world.get_map().name.rsplit('/', 1)[-1] != self.maps[role]:
+            raise RuntimeError(f'Expected preloaded {role} map {self.maps[role]}')
+        return self.client, world.id
+
+
+class FixedMapCarlaOwners:
+    """Route each panel to its own exclusively owned, preloaded server."""
+
+    def __init__(self, host, port, validation_port, maps, *, owned, timeout=30., client_factory=None):
+        # Each RPC endpoint reserves its adjacent streaming/secondary ports too.
+        if (not isinstance(validation_port, Integral) or isinstance(validation_port, bool)
+                or not isinstance(port, Integral) or isinstance(port, bool)
+                or abs(validation_port - port) < 3):
+            raise ValueError('Fixed-map servers require separate three-port blocks')
+        self.owners = {
+            'train': _PinnedCarlaOwner(host, port, maps, owned=owned,
+                                     timeout=timeout, client_factory=client_factory),
+            'design_validation': _PinnedCarlaOwner(host, validation_port, maps, owned=owned,
+                                                 timeout=timeout, client_factory=client_factory),
+        }
+
+    def client_for(self, role):
+        return self.owners[role].client_for(role)
+
+    def ambient_lights(self, client, role):
+        return self.owners[role].ambient_lights(client, role)
+
+    def close(self):
+        try:
+            self.owners['train'].close()
+        finally:
+            self.owners['design_validation'].close()
+
+
 class CarlaCaptureProvider:
     """Capture fixed matched panels through the existing synchronized label path."""
 

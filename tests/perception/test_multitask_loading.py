@@ -22,6 +22,23 @@ from av_rig_design.perception.cvt import build_multitask_from_stage1, load_multi
 
 
 class MultitaskPerceptionTest(unittest.TestCase):
+    def test_saved_scratch_backbone_uses_no_pretrained_download_and_preserves_default(self):
+        from cross_view_transformer.model.backbones.efficientnet import EfficientNet, EfficientNetExtractor
+
+        # Exercise the native architecture while replacing only weight acquisition.
+        network = EfficientNet.from_name('efficientnet-b4')
+        with mock.patch.object(EfficientNet, 'from_pretrained', return_value=network) as pretrained, \
+                mock.patch.object(EfficientNet, 'from_name', return_value=network) as scratch:
+            default = EfficientNetExtractor(['reduction_1'], 32, 48)
+            pretrained.assert_called_once_with('efficientnet-b4')
+            scratch.assert_not_called()
+            pretrained.reset_mock()
+            loaded = EfficientNetExtractor(['reduction_1'], 32, 48, pretrained=False)
+            scratch.assert_called_once_with('efficientnet-b4')
+            pretrained.assert_not_called()
+        self.assertEqual(default.output_shapes, loaded.output_shapes)
+        self.assertEqual(set(default.state_dict()), set(loaded.state_dict()))
+
     def test_saved_legacy_hydra_model_and_loss_targets_resolve_canonical_implementations(self):
         encoder = dict(backbone=dict(image_height=224, image_width=400),
                        cross_view=dict(image_height=224, image_width=400),
@@ -121,6 +138,42 @@ class MultitaskPerceptionTest(unittest.TestCase):
             torch.save(saved, stage2)
             with mock.patch('av_rig_design.perception.cvt.load_backbone', return_value=TinyCVT()):
                 self.assertIsInstance(load_multitask_from_stage2(stage2), MultiTaskPerception)
+
+    def test_relocated_donor_requires_the_sha256_recorded_by_stage2(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            recorded = root / 'old' / 'stage1.ckpt'
+            donor, wrong_donor, stage2 = (root / name for name in ('copy.ckpt', 'other.ckpt', 'stage2.ckpt'))
+            donor.write_bytes(b'accepted donor')
+            wrong_donor.write_bytes(b'different donor')
+            digest = hashlib.sha256(donor.read_bytes()).hexdigest()
+            model = MultiTaskPerception(TinyCVT()).eval()
+            config = dict(model=dict(_target_='av_rig_design.perception.cvt.build_multitask_from_stage1',
+                                     checkpoint_path=str(recorded)))
+            state = {'backbone.' + name: tensor for name, tensor in model.state_dict().items()}
+            pinned = dict(native_resume_contract=dict(sources=dict(initialization_checkpoint_sha256=digest)))
+            for label, experiment, candidate, error in (
+                    ('matched', pinned, donor, None),
+                    ('mismatched', pinned, wrong_donor, 'differs from the native source contract'),
+                    ('missing digest', dict(native_resume_contract=dict(sources={})), donor, 'must pin'),
+                    ('legacy', {}, donor, 'requires the saved donor SHA-256')):
+                with self.subTest(label=label):
+                    torch.save(dict(hyper_parameters=dict(config, experiment=experiment), state_dict=state), stage2)
+                    original_bytes = stage2.read_bytes()
+                    with mock.patch('av_rig_design.perception.cvt.build_multitask_from_stage1', return_value=model) as build:
+                        if error is None:
+                            loaded = load_multitask_from_stage2(stage2, stage1_checkpoint_path=candidate)
+                            build.assert_called_once_with(donor)
+                            self.assertEqual(loaded.stage2_provenance['stage1_checkpoint_sha256'], digest)
+                            self.assertEqual(loaded.stage2_provenance['stage1_checkpoint_path'], str(donor.resolve()))
+                        else:
+                            with self.assertRaisesRegex(ValueError, error):
+                                load_multitask_from_stage2(stage2, stage1_checkpoint_path=candidate)
+                            build.assert_not_called()
+                    self.assertEqual(stage2.read_bytes(), original_bytes)
+                    self.assertEqual(donor.read_bytes(), b'accepted donor')
+                    self.assertEqual(wrong_donor.read_bytes(), b'different donor')
+                    self.assertFalse(recorded.exists())
 
     def test_native_stage2_weights_reject_wrong_factory_heads_prefix_and_changed_initializer(self):
         with tempfile.TemporaryDirectory() as temporary:

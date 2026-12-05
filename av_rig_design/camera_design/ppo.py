@@ -7,6 +7,7 @@ the legacy vehicle-only reward callback used by the original baseline.
 
 import io
 import os
+from time import perf_counter
 
 import fsspec
 import numpy as np
@@ -27,7 +28,44 @@ def _shared_environment(model):
     return vector, vector.envs[0]
 
 
-def learn_multitask_chunk(model, timesteps):
+class _ChunkTiming(BaseCallback):
+    """Measure rollout and PPO update phases through the existing callback boundary."""
+
+    def __init__(self, result):
+        super().__init__()
+        self.result = result
+        self.result.update(rollout=0., ppo_update=0.)
+        self.rollout_started = self.update_started = None
+
+    def _timestamp(self):
+        # GPU work is asynchronous; synchronize only the measured phase boundaries.
+        if self.model.policy.device.type == 'cuda':
+            torch.cuda.synchronize(self.model.policy.device)
+        return perf_counter()
+
+    def _on_rollout_start(self):
+        now = self._timestamp()
+        if self.update_started is not None:
+            self.result['ppo_update'] += now - self.update_started
+        self.rollout_started = now
+        self.update_started = None
+
+    def _on_step(self):
+        return True
+
+    def _on_rollout_end(self):
+        now = self._timestamp()
+        self.result['rollout'] += now - self.rollout_started
+        self.update_started = now
+
+    def _on_training_end(self):
+        if self.update_started is not None:
+            # Includes native progress bookkeeping immediately before PPO.train().
+            self.result['ppo_update'] += self._timestamp() - self.update_started
+            self.update_started = None
+
+
+def learn_multitask_chunk(model, timesteps, *, timing=None):
     """Finish whole PPO rollouts before permitting a coupled training checkpoint.
 
     Use the same chunk size on resumed and uninterrupted paths. This explicitly
@@ -45,7 +83,8 @@ def learn_multitask_chunk(model, timesteps):
     model._shared_boundary_ready = False
     model._shared_chunk_size = timesteps
     before = model.num_timesteps
-    model.learn(total_timesteps=timesteps, reset_num_timesteps=False, log_interval=None)
+    options = {} if timing is None else dict(callback=_ChunkTiming(timing))
+    model.learn(total_timesteps=timesteps, reset_num_timesteps=False, log_interval=None, **options)
     if model.num_timesteps != before + timesteps:
         raise RuntimeError('PPO did not finish the complete declared chunk')
     model._shared_completed_timesteps = model.num_timesteps

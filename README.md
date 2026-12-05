@@ -294,3 +294,7 @@ See [`tests/README.md`](tests/README.md) for individual categories and prerequis
 | [Six-camera collection](docs/diser_six_collection.md) · [Stage 1 GPU smoke test](docs/diser_six_training.md) | DISeR pretraining with six randomized mounts, one saved record per trajectory, and physical batches of 16 |
 
 `master` is the active development branch. `diser-repro` retains the independent vehicle-only reconstruction. Local CARLA assets, dataset payloads, checkpoints, and generated outputs are not committed to Git.
+
+## Distributed local PPO
+
+The [two-workstation smoke instructions](docs/distributed_ppo.md) separate CARLA rendering from the PM/PPO learner and retain the existing 18-decision experiment settings. Both local servers render successfully. Exact canonical NPC replay and remote learner execution remain unresolved.

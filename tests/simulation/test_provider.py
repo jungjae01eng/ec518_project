@@ -8,8 +8,47 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
-from av_rig_design.simulation.provider import ExclusiveCarlaOwner
+from av_rig_design.simulation.provider import ExclusiveCarlaOwner, FixedMapCarlaOwners
 from tests.fixtures.providers import LifecycleWorld, LifecycleClient, make_provider_fixture
+
+
+class FixedMapOwnersTest(unittest.TestCase):
+    def setUp(self):
+        maps = {'train': 'Town03_Opt', 'design_validation': 'Town05_Opt'}
+        self.clients = {role: LifecycleClient(LifecycleWorld(town)) for role, town in maps.items()}
+        for client in self.clients.values():
+            client.set_timeout = Mock()
+        self.factory = Mock(side_effect=[self.clients['train'], self.clients['design_validation']])
+        self.owners = FixedMapCarlaOwners('remote-fixture', 2050, 2060, maps,
+                                         owned=True, client_factory=self.factory)
+
+    def test_each_remote_role_keeps_its_preloaded_world_without_map_loads(self):
+        for role in ('train', 'design_validation', 'train'):
+            client, episode = self.owners.client_for(role)
+            self.assertIs(client, self.clients[role])
+            self.assertEqual(episode, client.world.id)
+        self.assertEqual(self.factory.call_args_list[0].args, ('remote-fixture', 2050))
+        self.assertEqual(self.factory.call_args_list[1].args, ('remote-fixture', 2060))
+        self.clients['design_validation'].world.name = 'Town01'
+        with self.assertRaisesRegex(RuntimeError, 'Expected preloaded design_validation map Town05_Opt'):
+            self.owners.client_for('design_validation')
+        for client in self.clients.values():
+            self.assertEqual(client.loads, [])
+        self.owners.close()
+
+    def test_validation_owner_closes_if_train_cleanup_fails(self):
+        self.owners.owners['train'].unverified = True
+        with self.assertRaisesRegex(RuntimeError, 'restoration remains unverified'):
+            self.owners.close()
+        self.assertTrue(self.owners.owners['design_validation'].closed)
+
+    def test_overlapping_and_collection_blocks_are_rejected_without_rpc(self):
+        maps = {'train': 'Town03_Opt', 'design_validation': 'Town05_Opt'}
+        for port in (2050, 2051, 2052, 2040, 2041, 2042, True):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                FixedMapCarlaOwners('remote-fixture', 2050, port, maps, owned=True,
+                                   client_factory=self.factory)
+        self.factory.assert_not_called()
 
 
 class CarlaProviderTest(unittest.TestCase):
