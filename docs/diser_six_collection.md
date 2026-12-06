@@ -1,6 +1,29 @@
 # Six-camera CARLA pretraining collection
 
-The desktop launcher collects **one record from each of 25,000 separately seeded TRAIN trajectories**. Each record contains six synchronized RGB images, calibration and three-task labels. The completed TRAIN split contains 150,000 rig RGB images for perception and 25,000 separate overhead RGB witnesses for lane-label review.
+## Historical source compatibility
+
+The commands below describe the recorded v2 acquisition procedure. Current source at `312a12b` fails the production launcher's frozen protocol check because `data_collection/capture.py` and `simulation/carla.py` changed during distributed PPO work. The gate also applies to `start --check` and `resume --check`.
+
+Revision `583f017` matches all 15 inventoried acquisition-file hashes. This is a source match pending a disposable interrupted-prefix resume test. Before further historical acquisition, qualify that revision's recovery and retain the existing protocol, records and counters. Changing the pinned hash alone does not establish equivalent collection behavior.
+
+| Protocol identity | SHA-256 |
+| --- | --- |
+| Saved production protocol | `9316fff8db0d904ba65e4f28960156eafa0a1199dcb4c561f9929ba1685598c4` |
+| Reconstructed with source at `312a12b` | `7b7c23df05235b88807a1df38d9baa9256c957d680e44b823ca513a7ffea58e3` |
+
+The BU archive `outputs/diagnostics/20261121_133742_diser-one-frame-validation/expected-production-protocol.json` retains the original protocol. This ignored artifact must be obtained separately from a clean checkout. Existing-data verification uses the dataset's saved protocol. Run from the repository root with the pinned environment activated and set `DATASET` to the actual collection root.
+
+```bash
+DATASET="/absolute/path/to/20261121_multitask_pretrain_25k_v2"
+python -B -m av_rig_design.data_collection.diser_25k_launcher status --output "$DATASET"
+python -B -m av_rig_design.data_collection.diser_dataset --verify --output "$DATASET"
+```
+
+Status reads progress. Verification prints hash-verified TRAIN/VAL counts and manifest status; a verified partial prefix still has work remaining. The historical launcher commands in the next section require the source/resume qualification above. Creating another frozen prefix also checks acquisition source identity, while verifying an existing frozen snapshot uses its retained receipt.
+
+## Acquisition procedure and targets
+
+The desktop launcher targets **one record from each of 25,000 separately seeded TRAIN trajectories**. Each record contains six synchronized RGB images, calibration and three-task labels. At the configured target, TRAIN contains 150,000 rig RGB images for perception and 25,000 separate overhead RGB witnesses for lane-label review.
 
 | Setting | Randomized protocol |
 | --- | --- |
@@ -14,7 +37,7 @@ The DISeR paper describes randomized rigs. The public disk scraper chooses among
 
 ## Run on the BU desktop
 
-From the repository root, check the inputs and then start the detached collection. The second command starts CARLA and writes records.
+From the repository root, check the inputs and then start the detached collection. These historical shell wrappers require the Python environment at `.venv/bin/python`; they do not use `EC518_PYTHON`. The second command starts CARLA and writes records. The source/resume qualification above must pass first.
 
 ```bash
 ./scripts/start_diser_25k.sh --check

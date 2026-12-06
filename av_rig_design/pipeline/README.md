@@ -74,7 +74,7 @@ python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_expe
 
 Both profiles accept `vehicle`, `signal`, `joint`, and a lane-only `lane` objective on known cells. A research run needs a common PM checkpoint, a search budget, and a final adaptation budget.
 
-Bounded development execution requires a separate version-1 JSON file with exactly these keys:
+Bounded development execution requires a separate version-1 JSON file with these required keys:
 
 | Required keys | Meaning |
 | --- | --- |
@@ -87,7 +87,9 @@ Bounded development execution requires a separate version-1 JSON file with exact
 | `perception_device`, `policy_device` | Explicit `cpu`, `cuda` or `cuda:N` |
 | `output` | Absolute fresh directory outside the dataset and resume bundle, including for resumed execution |
 | `resume` | Absolute completed paired checkpoint directory, or `null` |
-| `server` | `host`, `port` and `owned: true` for an exclusively allocated CARLA server outside the collection ports |
+| `server` | `host`, `port` and `owned: true` for an exclusively allocated CARLA server outside the collection ports; optional `validation_port` selects a second exclusively allocated server |
+
+The optional top-level `sensor_receive_timeout` sets a shared sensor-receive budget in seconds after each synchronous tick. Exact frame matching remains required. See the [distributed guide](../../docs/distributed_ppo.md#bounded-waits-on-a-slow-connection) for the 120-second transport setting.
 
 See [load_run_settings](experiment.py) for the exact checks and [disposable settings fixtures](../../tests/pipeline/test_experiment.py) for examples. Input hashes, profile, PM schedule and capture protocol must agree on resume.
 

@@ -62,7 +62,7 @@ flowchart TB
 ## Workflow
 
 Each action in `[-1, 1]` maps linearly to the physical bounds below, and a camera is present only when its mapped placement value in `[0, 1]` is greater than `0.5`.
-Every shared profile retains all three supervised PM losses with coefficients `1.0`. The selected reward determines which task scores reach PPO.
+Shared profiles retain all three supervised PM losses. The base A/B profiles use coefficients `1.0` for each task; the [vehicle/lane smoke profile](../configs/shared_experiment_b_vehicle_lane_504.yaml) uses vehicle/lane/signal coefficients `1.0/0.01/0.001`. These loss coefficients are separate from the reward weights that determine which task scores reach PPO.
 
 | Property | Experiment A | Experiment B |
 | --- | --- | --- |
