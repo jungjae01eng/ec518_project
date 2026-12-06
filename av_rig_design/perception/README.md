@@ -101,3 +101,55 @@ OMP_NUM_THREADS=2 EC518_RUN_CUDA_TESTS=0 CUDA_VISIBLE_DEVICES='' \
 Default run directories are `outputs/training/stage1/<timestamp>_vehicle-bev` and `outputs/training/stage2/<timestamp>_multitask`, using `YYYYMMDD_HHMMSS` in `America/New_York`. Explicit output bases and run names remain available. Existing run directories and native multirun are refused.
 
 The November three-task profiles above require complete TRAIN/VAL/TEST manifests with 25,000/1,500/1,500 samples. The [fixed-six reconstruction](../../docs/diser_six_training.md) has separate profiles for its own TRAIN and VAL manifests. See the [verification report](../../docs/verification.md) for the limitations of native continuation and research performance.
+
+## Town03 signal pilot
+
+From the BU checkout root, use the local EC518 environment and the archived 10k checkpoint pair. This diagnostic uses a selective copy of published Town03 trials, the original 10k training manifest, and the retained December 2 crop audit and OpenDRIVE file. The data check requires 60 verified-visible examples per color and 20 confirmed absences outside the training manifest.
+
+```bash
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+PY="$PWD/.venv/bin/python"
+PILOT="$PWD/scripts/evaluate_signal_pilot.py"
+STAGE="$PWD/outputs/diagnostics/town03_signal_pilot_inputs"
+mkdir -p "$STAGE"
+"$PY" -B "$PILOT" file-list > "$STAGE/trials.txt"
+SCC=jungjae@scc1.bu.edu
+REMOTE=/projectnb/rlvn/projects/jungjae/ec518/datasets
+rsync -av "$SCC:$REMOTE/multitask_10k_v1/train/manifest.json" "$STAGE/training-manifest.json"
+rsync -av --files-from="$STAGE/trials.txt" "$SCC:$REMOTE/multitask_25k_v2/" "$STAGE/"
+"$PY" -B "$PILOT" check --data "$STAGE" --training-manifest "$STAGE/training-manifest.json"
+```
+
+After the check prints 200 verified scenes, launch the CPU comparison in the same shell.
+
+```bash
+OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_town03-signal-pilot"
+nice -n 10 "$PY" -B "$PILOT" compare --data "$STAGE" --training-manifest "$STAGE/training-manifest.json" --output "$OUT"
+```
+
+The five main predictions use the same panel and leave-one-junction-out folds:
+
+| Prediction | Inputs and fitting |
+| --- | --- |
+| `full_image` | Saved signal head, averaged over all six views |
+| `correct_view` | Saved head on the ground-truth-selected view, an oracle diagnostic |
+| `gt_crop` | Fresh color reader fitted on training-fold ground-truth crops, evaluated on oracle crops |
+| `predicted_crop` | The same color reader on a learned locator's crop, with training-only abstention calibration |
+| `fresh_full_image` | Fresh scaled linear classifier on frozen features pooled over all six full images |
+
+The full-image probe and crop reader fit the same positive training scenes. The locator also uses training-fold negatives, and only training-fold absence examples set its cutoff. No held-out junction contributes to fitting, scaling, crop sizing or threshold calibration. PM parameters and buffers stay frozen. `fresh_view` and forced `top_crop` remain supplementary diagnostics.
+
+Per-color recall includes every verified-visible positive. A `predicted_crop` abstention is a miss. Only `predicted_crop` can predict absence, so only that arm reports absence false positives. The other arms store `absence_false_positives: null`. Absence cases must have a complete saved forward path that reaches one mapped junction. Range-limit, road-end and ambiguous paths cannot fill the absence quota.
+
+These are held-out junctions for the new probes only. The frozen PM was trained on other scenes from the same Town03 junctions, so this is a localization diagnostic, not evidence of unseen-junction generalization. Correct-view and ground-truth-crop rows are oracle diagnostics. The predicted-crop function receives RGB-derived features and calibration only, with box sizes and abstention cutoff learned from the training folds. Positive examples are selected for verified visibility, so their accuracy does not measure success over all eligible scenes. The native head and fresh crop reader also differ in classifier and training procedure; the fresh full-image/view rows help interpret that confound. Absence cutoff calibration uses training examples and may overestimate specificity.
+
+Before launching, run the synthetic leakage and freezing regression checks. This does not execute the pilot or load research checkpoints.
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+  .venv/bin/python -B -m unittest tests.perception.test_signal_pilot -v
+```
+
+Local verification on December 5 passed the 200-scene panel check and a seven-scene CPU extraction/fitting smoke test, including native-logit parity and unchanged PM state. The [smoke receipt](../../outputs/diagnostics/20261205_230537_town03-signal-smoke/result.json) is a local, ignored artifact. The full comparison has not been run.
+
+The fresh output contains `panel.json`, `predictions.json`, `metrics.json` and `checkpoint.json`. If fewer than 20 candidate absences verify, repeat file-list, transfer, check and compare with the same larger `--absence-candidates` value at every step. Each additional candidate requires only its trial receipt and sample file.
