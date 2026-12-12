@@ -23,6 +23,42 @@ def make_env(objective='joint', provider=None, **kwargs):
 
 
 class MultiTaskCameraTest(unittest.TestCase):
+    def test_vehicle_bank_updates_each_distinct_target_and_reports_no_auxiliary_metrics(self):
+        def vehicle_cases(cases, role):
+            for index, case in enumerate(cases):
+                case['targets'] = {'vehicle_bev': case['targets']['vehicle_bev']}
+                case['targets']['vehicle_bev'][:, :, :index + 1, :] = 0
+                case['metadata'].update(task_scope='vehicle_only', vehicle_target_scope='npc_only',
+                                        bank_manifest_sha256='a'*64, layout_id=role+str(index))
+
+        env = make_env('vehicle', CaptureProvider(vehicle_cases), supervision='vehicle',
+                       loss_coefficients=dict(vehicle=1., lane=0., signal=0.))
+        self.addCleanup(env.close)
+        before = {name: value.clone() for name, value in env.perception.named_parameters()}
+        _, _, _, info = env.step(np.ones(7, dtype=np.float32))
+        self.assertEqual(env.optimizer_steps, 2)
+        self.assertEqual(len(set(info['training_vehicle_hashes'])), 2)
+        self.assertEqual(len(info['validation_vehicle_hashes']), 2)
+        self.assertIsNone(info['evaluation']['scores']['lane'])
+        self.assertIsNone(info['evaluation']['scores']['signal'])
+        self.assertIsNone(info['evaluation']['absent_count'])
+        self.assertTrue(torch.equal(before['lane'], env.perception.lane))
+        self.assertTrue(torch.equal(before['signal'], env.perception.signal))
+        self.assertFalse(torch.equal(before['vehicle'], env.perception.vehicle))
+        self.assertEqual(env.state_dict()['configuration']['supervision'], 'vehicle')
+
+        def duplicates(cases, role):
+            vehicle_cases(cases, role)
+            if role == 'train':
+                cases[1]['targets']['vehicle_bev'] = cases[0]['targets']['vehicle_bev'].copy()
+
+        rejected = make_env('vehicle', CaptureProvider(duplicates), supervision='vehicle',
+                            loss_coefficients=dict(vehicle=1., lane=0., signal=0.))
+        self.addCleanup(rejected.close)
+        with self.assertRaisesRegex(ValueError, 'distinct content vehicle masks'):
+            rejected.step(np.ones(7, dtype=np.float32))
+        self.assertEqual(rejected.optimizer_steps, 0)
+
     def test_fresh_checkpoint_configuration_does_not_gain_canonical_fields(self):
         env = make_env()
         state = env.state_dict()

@@ -6,10 +6,13 @@ import torch
 from av_rig_design.simulation.contracts import _tensor_case, _visibility_group
 
 
-def evaluate_cases(perception, cases, threshold=.4):
+def evaluate_cases(perception, cases, threshold=.4, *, supervision='multitask'):
     """Pool camera-independent targets and counts over one fixed evaluation panel."""
     if not np.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError('Evaluation threshold must be finite and inside [0,1]')
+    if supervision not in ('multitask', 'vehicle'):
+        raise ValueError('Unknown perception supervision mode')
+    vehicle_only = supervision == 'vehicle'
     device = next(perception.parameters()).device
     totals = {task: dict(tp=0, fp=0, fn=0, known_cells=0) for task in ('vehicle', 'lane')}
     groups = {name: dict(correct=0, eligible=0) for name in ('visible', 'invisible', 'unknown')}
@@ -21,9 +24,12 @@ def evaluate_cases(perception, cases, threshold=.4):
     try:
         with torch.no_grad():
             for case in cases:
-                inputs, targets = _tensor_case(case, device)
+                inputs, targets = _tensor_case(case, device, supervision=supervision)
                 predictions = perception(inputs)
-                for task, key, truth_key in (('vehicle', 'bev', 'vehicle_bev'), ('lane', 'lane', 'lane_bev')):
+                task_fields = [('vehicle', 'bev', 'vehicle_bev')]
+                if not vehicle_only:
+                    task_fields.append(('lane', 'lane', 'lane_bev'))
+                for task, key, truth_key in task_fields:
                     logits, truth = predictions[key], targets[truth_key].bool()
                     if logits.shape != truth.shape or not torch.isfinite(logits).all():
                         raise ValueError('Invalid ' + task + ' prediction')
@@ -33,6 +39,8 @@ def evaluate_cases(perception, cases, threshold=.4):
                     totals[task]['fp'] += int((predicted & ~truth & valid).sum())
                     totals[task]['fn'] += int((~predicted & truth & valid).sum())
                     totals[task]['known_cells'] += int(valid.sum())
+                if vehicle_only:
+                    continue
                 logits = predictions['signal']
                 if logits.shape != (1, 3) or not torch.isfinite(logits).all():
                     raise ValueError('Invalid signal prediction')
@@ -53,6 +61,13 @@ def evaluate_cases(perception, cases, threshold=.4):
     for task, counts in totals.items():
         union = counts['tp'] + counts['fp'] + counts['fn']
         scores[task] = (counts['tp'] / union if union else 0.) if counts['known_cells'] else None
+    if vehicle_only:
+        # Unsupported tasks have no denominator; unknown signals are not absences.
+        scores['signal'] = None
+        return dict(scores=scores, counts=dict(vehicle=totals['vehicle'], lane=None, signal=None),
+                    signal_visibility=None, signal_observation=None, phase_counts=None,
+                    absent_count=None, threshold=threshold, task_scope='vehicle_only',
+                    auxiliary_tasks='not_evaluated')
     scores['signal'] = signal_correct / signal_eligible if signal_eligible else None
     for counts in groups.values():
         counts['accuracy'] = counts['correct'] / counts['eligible'] if counts['eligible'] else None

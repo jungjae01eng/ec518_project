@@ -3,6 +3,31 @@
 from torch import nn
 
 
+class VehicleOnlyPerception(nn.Module):
+    """Adapt a native vehicle CVT to the shared runner without auxiliary heads.
+
+    This is the explicit single-task reproduction baseline, not a replacement
+    for the multi-task PM used in the research comparisons.
+    """
+
+    def __init__(self, cvt):
+        super().__init__()
+        self.cvt = cvt
+
+    def forward(self, batch):
+        # Keep the same RGB-only, calibrated inference boundary as the multi-task PM.
+        if set(batch) != {'image', 'intrinsics', 'extrinsics'}:
+            raise ValueError('PM inputs must contain RGB and calibration only')
+        image = batch['image']
+        if image.ndim != 5 or image.shape[2:] != (3, 224, 400) or not 1 <= image.shape[1] <= 6:
+            raise ValueError('PM requires 1–6 actual 224x400 camera views per sample')
+        batch_size, cameras = image.shape[:2]
+        if (batch['intrinsics'].shape != (batch_size, cameras, 3, 3)
+                or batch['extrinsics'].shape != (batch_size, cameras, 4, 4)):
+            raise ValueError('RGB and calibration must have the same ordered camera views')
+        return {'bev': self.cvt(batch)['bev']}
+
+
 class MultiTaskPerception(nn.Module):
     """Keep pretrained vehicle logits; add lane and signal heads to shared features."""
 

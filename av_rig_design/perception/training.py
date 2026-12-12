@@ -11,15 +11,30 @@ import torch
 from .losses import multitask_loss
 
 
-def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss_coefficients=None):
+def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss_coefficients=None,
+                      supervision='multitask'):
     """Perform exactly one optimizer step and always return to evaluation mode."""
+    if supervision not in ('multitask', 'vehicle'):
+        raise ValueError('Unknown perception supervision protocol')
+    if supervision == 'vehicle' and (set(targets) != {'vehicle_bev'} or
+            loss_coefficients not in (None, {'vehicle': 1., 'lane': 0., 'signal': 0.}) or
+            loss_coefficients is not None and any(type(value) not in (int, float)
+                                                  for value in loss_coefficients.values())):
+        raise ValueError('Vehicle-only fitting requires only vehicle targets and unit vehicle loss')
     model.train()
     try:
         # Clear any previous batch's gradients before building this batch's graph.
         optimizer.zero_grad(set_to_none=True)
         predictions = model(inputs)
-        loss, per_sample = multitask_loss(predictions, targets)
-        if loss_coefficients is not None:
+        if supervision == 'vehicle':
+            from cross_view_transformer.losses import SigmoidFocalLoss
+            # No auxiliary loss is evaluated, so absent supervision cannot leak NaNs.
+            per_sample = dict(vehicle=SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')(
+                predictions['bev'], targets['vehicle_bev'].float()).flatten(1).mean(1))
+            loss = per_sample['vehicle'].mean()
+        else:
+            loss, per_sample = multitask_loss(predictions, targets)
+        if supervision == 'multitask' and loss_coefficients is not None:
             lane_count = targets['lane_valid'].flatten(1).any(1).sum().clamp_min(1)
             signal_count = targets['signal_eligible'].bool().sum().clamp_min(1)
             loss = (

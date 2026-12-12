@@ -9,10 +9,11 @@ PROJECT = Path(__file__).resolve().parents[2]
 os.environ.setdefault('TORCH_HOME', str(PROJECT / '.cache/torch'))
 
 import torch
+import torch.utils.checkpoint  # Native EfficientNet references this submodule during construction.
 from omegaconf import OmegaConf
 
 from cross_view_transformer.common import load_backbone
-from .model import MultiTaskPerception
+from .model import MultiTaskPerception, VehicleOnlyPerception
 
 
 NUSCENES_VEHICLE_SHA256 = '0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16'
@@ -29,12 +30,8 @@ def initialize_nuscenes_vehicle(network, checkpoint_path):
     network.load_state_dict({k[len('backbone.'):]: v for k, v in saved.items()}, strict=True)
 
 
-def build_multitask_from_stage1(checkpoint_path, expected_manifests=None):
-    """Load compatible vehicle weights and initialize new heads, without optimizer state.
-
-    The caller must first establish Stage 1 usefulness. Keep this source checkpoint
-    available when resuming Stage 2: native model construction uses it again.
-    """
+def _load_stage1_vehicle(checkpoint_path, expected_manifests=None):
+    """Validate the retained native architecture before its strict weight load."""
     if not checkpoint_path:
         raise ValueError('An explicit, verified Stage 1 checkpoint is required')
     path = Path(checkpoint_path).expanduser()
@@ -63,7 +60,28 @@ def build_multitask_from_stage1(checkpoint_path, expected_manifests=None):
     if dimensions != [(224, 400), (224, 400)] or grid != (200, 200, 100, 100, 0):
         raise ValueError('Stage 1 checkpoint must use 224x400 images and the original 200x200 BEV grid')
     # Native loading remains strict; saved optimization state is deliberately not restored here.
-    return MultiTaskPerception(load_backbone(str(path)))
+    return load_backbone(str(path))
+
+
+def build_multitask_from_stage1(checkpoint_path, expected_manifests=None):
+    """Load compatible vehicle weights and initialize the native auxiliary heads."""
+    return MultiTaskPerception(_load_stage1_vehicle(checkpoint_path, expected_manifests))
+
+
+def load_vehicle_from_stage1(checkpoint_path, device='cpu', *, expected_sha256=None):
+    """Load a trained native vehicle donor without creating lane or signal heads."""
+    path = Path(checkpoint_path).expanduser()
+    digest = _sha256(path)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError('Vehicle donor differs from the declared SHA-256')
+    saved = torch.load(path, map_location='cpu')
+    if not isinstance(saved, dict) or saved.get('global_step', 0) <= 0:
+        raise ValueError('The vehicle baseline requires a trained Stage 1 donor')
+    model = VehicleOnlyPerception(_load_stage1_vehicle(path)).to(device).eval()
+    model.vehicle_provenance = dict(checkpoint_path=str(path.resolve()), checkpoint_sha256=digest,
+        epoch=int(saved.get('epoch', -1)), global_step=int(saved['global_step']),
+        initialization='native_stage1_vehicle_weights', auxiliary_heads=False)
+    return model
 
 
 def load_multitask_from_stage2(checkpoint_path, device='cpu', *, stage1_checkpoint_path=None):

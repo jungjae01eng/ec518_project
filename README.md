@@ -6,6 +6,10 @@ The implemented stages are **Stage 1 vehicle-only CVT pretraining**, followed by
 
 Commands below distinguish **Inspect**, **Launch**, and **Verify**. Saved results are labeled separately. Unless stated otherwise, work from the repository root with the environment activated. Replace `/absolute/path/...` examples with provisioned inputs.
 
+**Vehicle-only PPO diagnostic:** the [diverse-layout workflow](av_rig_design/pipeline/README.md#vehicle-only-diverse-layout-smoke) uses six TRAIN and three separate design-validation vehicle layouts. The manually launched 36-decision bounded experiment completed two PPO rollouts and froze PM updates at the original 108-update schedule. Its final episode rigs contained two, three, and two cameras; fixed-six design-validation vehicle IoU at threshold 0.4 was 13.78%. This small development result does not establish a final camera design or change historical collection and multi-task training profiles.
+
+**Completed vehicle-only finite-bank PPO.** SCC job `9143720` resumed from decision 36 and reached 5,004 with a verified paired checkpoint. The perception model used all 60 TRAIN vehicle layouts. At the final checkpoint, the fixed-six reference scored 41.97% vehicle IoU on six historical TRAIN layouts, 14.71% on three PPO reward layouts, and 10.43% on nine additional development layouts at threshold 0.4. The final three policy episodes ended with four, four, and five cameras. See the [SCC run record and source verification](docs/vehicle_bank_long_scc.md).
+
 ## Set up the environment
 
 **Inputs:** Linux, Conda, and the external assets below. The pinned environment has been used for development; the clean-install recipe still needs an isolated verification.

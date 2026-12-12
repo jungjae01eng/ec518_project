@@ -16,12 +16,34 @@ from hydra.utils import instantiate
 from tests.fixtures.paths import SOURCE
 from av_rig_design.output_paths import register_hydra_resolvers
 from tests.fixtures.perception import TinyCVT, camera_inputs
-from av_rig_design.perception.model import MultiTaskPerception
+from av_rig_design.perception.model import MultiTaskPerception, VehicleOnlyPerception
 from av_rig_design.perception.losses import MultiTaskLoss
-from av_rig_design.perception.cvt import build_multitask_from_stage1, load_multitask_from_stage2
+from av_rig_design.perception.cvt import build_multitask_from_stage1, load_multitask_from_stage2, load_vehicle_from_stage1
 
 
 class MultitaskPerceptionTest(unittest.TestCase):
+    def test_vehicle_factory_checks_trained_donor_hash_and_creates_no_auxiliary_heads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'vehicle.ckpt'
+            torch.save(dict(global_step=12, epoch=1), path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with mock.patch('av_rig_design.perception.cvt._load_stage1_vehicle', return_value=TinyCVT()) as load:
+                model = load_vehicle_from_stage1(path, expected_sha256=digest)
+                self.assertIsInstance(model, VehicleOnlyPerception)
+                self.assertFalse(model.training)
+                self.assertEqual(model.vehicle_provenance['checkpoint_sha256'], digest)
+                self.assertEqual(model.vehicle_provenance['global_step'], 12)
+                self.assertFalse(model.vehicle_provenance['auxiliary_heads'])
+                self.assertFalse(hasattr(model, 'lane_head'))
+                self.assertFalse(hasattr(model, 'signal_head'))
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    load_vehicle_from_stage1(path, expected_sha256='0'*64)
+                self.assertEqual(load.call_count, 1)
+                torch.save(dict(global_step=0), path)
+                with self.assertRaisesRegex(ValueError, 'trained Stage 1'):
+                    load_vehicle_from_stage1(path)
+                self.assertEqual(load.call_count, 1)
+
     def test_saved_scratch_backbone_uses_no_pretrained_download_and_preserves_default(self):
         from cross_view_transformer.model.backbones.efficientnet import EfficientNet, EfficientNetExtractor
 

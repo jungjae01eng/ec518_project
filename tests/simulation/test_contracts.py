@@ -10,6 +10,35 @@ from av_rig_design.simulation.contracts import rig_calibration, validate_capture
 
 
 class CaptureContractTest(unittest.TestCase):
+    def test_vehicle_bank_mode_is_explicit_and_preserves_frame_calibration_partition_checks(self):
+        rig = [[0., 0., 1.5, 0., 0., 90.]]
+        provider = CaptureProvider()
+        case = provider.case(rig, 'train', 0)
+        case['targets'] = {'vehicle_bev': case['targets']['vehicle_bev']}
+        metadata = case['metadata']
+        for key in list(metadata):
+            if key.startswith(('signal_', 'lane_')):
+                metadata.pop(key)
+        metadata.update(task_scope='vehicle_only', vehicle_target_scope='npc_only',
+                        bank_manifest_sha256='a'*64, layout_id='train0')
+        self.assertEqual(validate_capture_case(case, 'train', provider.partitions, 'live', rig,
+                                              supervision='vehicle'), 'train0')
+        with self.assertRaisesRegex(ValueError, 'target fields'):
+            validate_capture_case(case, 'train', provider.partitions, 'live', rig)
+        mutations = [
+            ('metadata', 'label_frame', 9), ('metadata', 'calibration_frame', 9),
+            ('metadata', 'rgb_frame_ids', [9]), ('metadata', 'junction_id', 2),
+            ('metadata', 'vehicle_target_scope', 'npc_and_static'),
+            ('metadata', 'bank_manifest_sha256', 'invalid'),
+            ('inputs', 'intrinsics', case['inputs']['intrinsics'] * 2),
+        ]
+        for section, name, value in mutations:
+            changed = deepcopy(case)
+            changed[section][name] = value
+            with self.subTest(field=name), self.assertRaises(ValueError):
+                validate_capture_case(changed, 'train', provider.partitions, 'live', rig,
+                                      supervision='vehicle')
+
     def test_canonical_lineage_is_explicit_and_current_dynamic_frames_remain_required(self):
         rig = [[0., 0., 1.5, 0., 0., 90.]]
         provider = CaptureProvider()
