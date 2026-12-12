@@ -150,6 +150,200 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS
   .venv/bin/python -B -m unittest tests.perception.test_signal_pilot -v
 ```
 
-Local verification on December 5 passed the 200-scene panel check and a seven-scene CPU extraction/fitting smoke test, including native-logit parity and unchanged PM state. The [smoke receipt](../../outputs/diagnostics/20261205_230537_town03-signal-smoke/result.json) is a local, ignored artifact. The full comparison has not been run.
+Local verification on December 5 passed the 200-scene panel check and a seven-scene CPU extraction/fitting smoke test, including native-logit parity and unchanged PM state. The [smoke receipt](../../outputs/diagnostics/20261205_230537_town03-signal-smoke/result.json) is a local, ignored artifact. The subsequent [completed comparison](../../outputs/diagnostics/20261205_232124_town03-signal-pilot/metrics.json) measured 71.7% balanced accuracy for verified crops and 8.3% for learned crops with abstention on the visible-positive panel.
 
 The fresh output contains `panel.json`, `predictions.json`, `metrics.json` and `checkpoint.json`. If fewer than 20 candidate absences verify, repeat file-list, transfer, check and compare with the same larger `--absence-candidates` value at every step. Each additional candidate requires only its trial receipt and sample file.
+
+## Offline localization control
+
+Use the completed pilot panel, checkpoints and folds to compare exact oracle crops (A), training-sized crops at the same verified center (B), those crops at the nearest 8-pixel candidate in the same camera (C), and learned selection with forced prediction and abstention separately (D). A–C use ground-truth locations only as diagnostic controls. The PM remains frozen.
+
+The pilot did not serialize fitted crop readers. The control reconstructs them with the same deterministic training path and refuses to publish results unless all original predictions, learned rectangles and cutoff values reproduce the reference. This checks prediction equivalence, not byte-identical historical coefficients. Pixel rounding/clipping and intended versus actual crop centers are recorded.
+
+From the BU checkout root, this command **launches CPU evaluation** into a fresh directory. It never changes the reference results.
+
+```bash
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-localization-control"
+nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py control \
+  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --output "$OUT"
+```
+
+Success prints original-prediction replay for every fold and an A–D table. The directory contains per-color recall, balanced accuracy, geometric/accepted center-inside-box coverage, D abstention/absence results, per-scene predictions, panel/provenance JSON and three fixed per-color PNG examples. Coverage distinguishes the selected verified head from any verified governing head. Abstentions remain misses across all 60 visible positives of each color. The [completed control](../../outputs/diagnostics/20261205_235229_signal-localization-control_retry/metrics.json) measured A/B/C/D-forced/D-abstain balanced accuracy of 71.7/63.9/36.7/35.0/8.3%. These saved results are local, ignored artifacts.
+
+
+For the **8-, 4-, 2-, and 1-pixel grid comparison**, run the same control with `--grid-sweep`. It uses nested integer candidate grids retaining the original 8-pixel centers, the same verified head and camera, and unchanged crop sizes and clipping. Each fold fits its original reader once and reuses it across all spacings. The original predictions must reproduce before results are published.
+
+```bash
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-grid-spacing-control"
+nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py control \
+  --grid-sweep \
+  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --output "$OUT"
+```
+
+This launches CPU evaluation. The table adds `C_grid_4px`, `C_grid_2px`, and `C_grid_1px` beside the original `C_grid` (8 pixels), with per-color recall, balanced accuracy and center coverage. JSON results and three annotated examples go into the fresh output directory. This grid comparison is fixture-tested but awaits manual execution. It measures an oracle localization constraint, not an improved learned locator. The PM and learned selection remain unchanged.
+
+
+## Native-pixel signal locator
+
+This manual CPU experiment fits a separate box-supervised locator on the same 200-scene panel and held-out junction folds. It combines native RGB patch/context features with frozen PM features and calibrated viewing rays, then scans all six views at one-pixel spacing in bounded chunks.
+
+The vehicle/lane PM stays frozen. Each original fold reader is reconstructed once, must reproduce the saved pilot predictions, and is checked unchanged during the new experiment. Locator fitting uses verified training-head boxes and only known-negative views or verified absences. Crop sizes and the 90th-percentile absence cutoff use training junctions only. Inference receives RGB-derived features and calibration, never verified boxes or the correct camera.
+
+From the BU checkout root, this command **launches locator fitting and CPU evaluation**. It requires the staged panel and original pilot/checkpoint files described above. It does not fine-tune the PM or change the reader after reconstruction, and does not contact CARLA.
+
+```bash
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
+OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-native-pixel-locator"
+nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py locator \
+  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --output "$OUT"
+```
+
+Progress prints frozen-feature extraction, fold fitting, and held-out scene counts with elapsed time. Success reproduces all original fold predictions and prints `L_forced` and `L_abstain` alongside the original controls. Both report per-color recall, balanced accuracy and selected/any-governing-head center coverage. Positive abstentions count as misses. Only abstaining methods report absence false positives.
+
+The fresh output contains `metrics.json`, `predictions.json`, `panel.json`, `provenance.json`, three fixed per-color PNGs, and `fold_models.joblib` containing each fitted locator and unchanged reader. The figure marks original selection in magenta and new selection in red. The [completed native-pixel run](../../outputs/diagnostics/20261206_001923_signal-native-pixel-locator/metrics.json) measured 40.0% forced color balanced accuracy. A governing head was localized and read correctly in 24 of 180 visible-positive scenes.
+
+This is an exploratory Town03 localization comparison, not an independently tested signal model. Earlier panel results informed the design, the frozen PM previously saw other Town03 scenes, and absence cases occupy different junctions from positive cases. A successful result still needs independent-scene evaluation before use in camera-design rewards.
+
+## Detect traffic lights before selecting the governing head
+
+The [selection audit](../../outputs/diagnostics/20261206_signal_detection_audit/summary.json) found no traffic-light pixels anywhere in 146 of 152 missed crops. This manual CPU control uses the same 200 Town03 scenes and 11 junction folds. It fits a small stride-one RGB heatmap to same-frame CARLA traffic-light pixels, including lights belonging to other approaches. A negative requires a labeled non-light surface at valid depth. Unassigned pixels and invalid or far depth are ignored.
+
+**Launch on bu-desktop** from the repository root. Required local inputs are the staged payloads, the completed native-pixel run with its saved fold models, and the original Stage 2 checkpoint and matching Stage 1 donor used by the pilot.
+
+```bash
+cd /home/jungjae/project/ec518_project
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+BASE="$PWD/outputs/diagnostics"
+OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-detection-first"
+nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_detection.py \
+  --data "$BASE/town03_signal_pilot_inputs" \
+  --reference "$BASE/20261206_001923_signal-native-pixel-locator" \
+  --output "$OUT"
+```
+
+The detector proposes 1, 3, 5, or 10 centers across all six cameras combined. Only RGB drives proposals. The saved fold-specific locator reranks those proposals with its original RGB and calibrated frozen features. The saved reader predicts color on its original training-derived crop size. Label maps, depth, and controller geometry supply training targets or held-out scoring only.
+
+A completed run prints 11 folds and writes `predictions.json`, `metrics.json`, and `provenance.json` into the fresh output directory. In `metrics.json`, `detection` measures recall of visible semantic regions, false positives, ignored proposals, localization error in native pixels, and scene coverage of verified governing surfaces. Connected regions can split one light or merge several. `selection` separates missing proposals, incorrect governing selection, and incorrect color after successful localization on the 180 visible-positive scenes. The 20 verified-absence scenes contribute to generic detection scoring. All four budgets use forced proposals without an abstention threshold.
+
+### Training-junction hard negatives
+
+The completed detection-first run reached top-10 governing-surface coverage of 42/180 overall and 5/60 green. Add `--hard-negatives` to test one fixed sampling change. After epoch 3, the fold's current detector scores only its training-junction images and replaces half of each view's random negative slots with the highest-scoring verified non-light pixels. Positive patches, negative counts, six total epochs, Adam state, shuffle stream, reader, selector and top-10 budget are retained. Mining adds an inference pass and increases elapsed time.
+
+```bash
+cd /home/jungjae/project/ec518_project
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+BASE="$PWD/outputs/diagnostics"
+OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-hard-negatives"
+nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_detection.py \
+  --hard-negatives \
+  --data "$BASE/town03_signal_pilot_inputs" \
+  --reference "$BASE/20261206_001923_signal-native-pixel-locator" \
+  --output "$OUT"
+```
+
+The final table prints coverage changes against the saved baseline by color. `metrics.json` includes `top10_coverage_comparison`, and `provenance.json` records each fold's training IDs, example counts, mined slots and optimizer-update count. This option passed synthetic sampling, fold-isolation and unchanged-budget checks. The completed hard-negative run reduced governing top-10 coverage to 11/180 from 42/180. Retain the original detector as the learned baseline.
+
+### Same-scene detector learnability
+
+The original detection-first run is the current learned baseline. The hard-negative variant reduced governing top-10 coverage from 42/180 to 11/180. Further detector changes await the fitting diagnostic below. The 200-scene panel is development data.
+
+This manual CPU command fits the original 1,753-parameter detector on 12 fixed scenes and evaluates those same scenes. Selection uses four size strata per color with weather and junction diversity. The original six epochs continue to 30 with the same Adam state and shuffle stream. No hard-negative mining is enabled.
+
+```bash
+cd /home/jungjae/project/ec518_project
+export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+BASE="$PWD/outputs/diagnostics"
+OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-learnability"
+nice -n 10 .venv/bin/python -B -u scripts/signal_detector_learnability.py \
+  --data "$BASE/town03_signal_pilot_inputs" \
+  --reference "$BASE/20261206_001923_signal-native-pixel-locator" \
+  --output "$OUT"
+```
+
+The diagnostic needs the staged NPZs and saved panel. It uses the RGB detector independently of the PM. Success writes `complete.json` after epoch 30. `metrics.jsonl` records fixed-sample weighted BCE, dense counts at 0.5, top-K region/ governing coverage, false positives, and governing pixel rank and suppression. Numeric heatmaps and RGB/heatmap PNGs appear at epochs 0, 6 and 30. Detector checkpoints at 6 and 30 retain model, optimizer and shuffle state. Same-scene results measure fitting capability.
+
+Low sampled loss with weak dense predictions motivates sampling/coverage review. Weak fitting after the extended schedule motivates capacity or optimization checks. Good fitting with weak held-junction scores motivates a larger training cohort. High raw governing rank followed by suppression identifies proposal-selection loss.
+
+The [local supervision audit](../../outputs/diagnostics/20261206_signal_systematic_review/DATA_REVIEW.md) found 3,857 generic light regions in existing Town05 VAL but zero eligible governing labels. Town05 can evaluate generic detection, while governing-state evaluation requires resolving its association evidence. The full 10k/25k payloads need separate access for a larger semantic inventory. Their historical crop evidence supports using existing data before requesting new collection.
+
+### Dense signal fitting comparison
+
+Use the completed 12-scene fitting panel to compare dense supervision with the historical sampled-patch detector. This is a same-scene fitting experiment, not independent validation or a replacement for V2 vehicle/lane training.
+
+| Variant | Model | Parameters | Interior receptive field |
+| --- | --- | ---: | --- |
+| Historical sampled | Original RGB CNN, fixed sampled patches | 1,753 | 9 × 9 |
+| `dense_a` | Same CNN, full-image supervision | 1,753 | 9 × 9 |
+| `dense_b` | Two-level U-Net, widths 8/16/32, native skip features | 29,761 | Maximum 44 × 44 |
+
+Both dense models accept RGB only and produce native 224 × 400 logits. They use no BatchNorm, dropout, vehicle/lane weights, or signal-eligibility filter.
+
+```mermaid
+flowchart LR
+  A[Native RGB] --> B[3x3 conv: 12]
+  B --> C[3x3 dilated conv: 12]
+  C --> D[3x3 conv: 1]
+  D --> E[Native light logits]
+```
+
+Variant A replicates four border pixels before the valid convolutions. Variant B adds multiscale context while retaining the finest features through a skip connection.
+
+```mermaid
+flowchart LR
+  RGB[Native RGB] --> F[224x400: 8 channels]
+  F --> H[Pool: 112x200, 16 channels]
+  H --> Q[Pool: 56x100, 32 channels]
+  Q --> U[Upsample and fuse: 16 channels]
+  H --> U
+  U --> V[Upsample and fuse: 8 channels]
+  F --> V
+  V --> O[1x1 conv: native logits]
+```
+
+Each U-Net feature block has two 3×3 convolutions and ReLUs. Upsampling is nearest-neighbor, and the maximum receptive-field alignment depends on output position modulo four.
+
+**Loss.** Both dense variants use per-image class-normalized binary focal loss with gamma 2 and equal positive/negative weights. Average each class over its known pixels, combine with weights 0.5/0.5, then average images; an empty class contributes zero, and unknown pixels contribute no loss or gradient.
+
+This keeps abundant easy background from dominating while exposing all known background locations. Dice is omitted to avoid another objective term; within-image positive pixels still weight larger regions more heavily. Historical sampled BCE and dense focal values are not directly comparable, and historical-to-A changes both coverage and loss. A-to-B keeps the dense loss, image order, Adam settings and budget fixed.
+
+**Manual CPU launches**, from the repository root. Inputs are the staged payloads, pinned original reference, and completed fitting panel/metrics; do not rerun the historical fit.
+
+```bash
+cd /home/jungjae/project/ec518_project
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers" CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+BASE="$PWD/outputs/diagnostics"
+STAMP=$(TZ=America/New_York date +%Y%m%d_%H%M%S)
+
+for VARIANT in dense_a dense_b; do
+  nice -n 10 .venv/bin/python -B -u scripts/signal_detector_learnability.py \
+    --variant "$VARIANT" --device cpu --epochs 30 --image-batch-size 1 --with-reader \
+    --data "$BASE/town03_signal_pilot_inputs" \
+    --reference "$BASE/20261206_001923_signal-native-pixel-locator" \
+    --panel-run "$BASE/20261206_052838_signal-learnability" \
+    --baseline-run "$BASE/20261206_052838_signal-learnability" \
+    --output "$BASE/${STAMP}_signal-${VARIANT}" || break
+done
+```
+
+Thirty epochs expose all 72 views 30 times: 2,160 image exposures and 2,160 updates at batch size one. This differs from the historical 840 patch updates. Inspect pixel precision/recall/IoU at 0.5, top-K region and governing coverage, false positives, raw ranks, maps and measured cost; execution completion alone is not a detection success.
+
+The optional `--with-reader` flag applies the saved fold-specific governing selector and crop reader without refitting either. It additionally requires the locally pinned Stage 1/2 checkpoint pair referenced by `scripts/evaluate_signal_pilot.py`; PM parameters and buffers stay frozen. The detector still fits these same 12 scenes, so downstream scores remain fitting diagnostics.
+
+Use CPU by default. CUDA is selectable only when an otherwise idle GPU is available, and its actual peak memory is recorded; no GPU qualification was performed during preparation. CPU saved-tensor accounting at FP32/image batch one retained 11.74 MiB for A and 36.40 MiB for B through forward plus loss, excluding workspaces, live backward tensors, allocator and runtime. A provisional 4 GiB GPU allowance is a planning estimate, not a measured peak or guarantee; the CPU commands require no GPU.
+
+Larger fitting is gated on reviewing these results. The original 10k TRAIN cohort is the proposed expansion, pending payload access and semantic verification. Existing Town05 VAL100 can support a separate generic-detector holdout, but its zero eligible governing labels cannot establish governing-color generalization. The current Town03 panel remains development data.

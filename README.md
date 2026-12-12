@@ -181,8 +181,10 @@ python -B scripts/evaluate_diser_town03.py
 
 Fixed/random/supplied-rig scoring currently uses the [evaluation Python API](av_rig_design/evaluation/README.md) on matched design-validation scenes. Final equal-adaptation and untouched-TEST comparisons remain pending.
 
+The [same-scene detector fitting check](av_rig_design/perception/README.md#same-scene-detector-learnability) records the sampled baseline. The [dense signal fitting comparison](av_rig_design/perception/README.md#dense-signal-fitting-comparison) prepares two RGB-only variants on the same 12 scenes; performance remains unverified until the manual runs complete.
+
 For the manual 200-scene Town03 governing-light diagnostic, see the [signal pilot commands](av_rig_design/perception/README.md#town03-signal-pilot). The data check verifies the panel before any probe is fitted.
-The [additional 5,000-scene TRAIN profile](docs/diser_six_collection.md#additional-5000-train-scenes-on-bu-desktop2) preserves the original randomized v2 acquisition with new seeds and sample IDs.
+The [offline localization control](av_rig_design/perception/README.md#offline-localization-control) diagnoses crop size, grid quantization and learned selection on the completed panel. The [native-pixel locator experiment](av_rig_design/perception/README.md#native-pixel-signal-locator) localized a governing head in 28 of 180 visible-positive scenes. The [detection-first control, including training-junction hard negatives](av_rig_design/perception/README.md#detect-traffic-lights-before-selecting-the-governing-head) measures how often an RGB detector proposes a real light before governing selection and color reading. The [additional 5,000-scene TRAIN profile](docs/diser_six_collection.md#additional-5000-train-scenes-on-bu-desktop2) preserves the original randomized v2 acquisition with new seeds and sample IDs.
 
 ## Run regression checks
 
