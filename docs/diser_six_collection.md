@@ -11,7 +11,7 @@ Revision `583f017` matches all 15 inventoried acquisition-file hashes. This is a
 | Saved production protocol | `9316fff8db0d904ba65e4f28960156eafa0a1199dcb4c561f9929ba1685598c4` |
 | Reconstructed with source at `312a12b` | `7b7c23df05235b88807a1df38d9baa9256c957d680e44b823ca513a7ffea58e3` |
 
-The BU archive `outputs/diagnostics/20261121_133742_diser-one-frame-validation/expected-production-protocol.json` retains the original protocol. This ignored artifact must be obtained separately from a clean checkout. Existing-data verification uses the dataset's saved protocol. Run from the repository root with the pinned environment activated and set `DATASET` to the actual collection root.
+The BU archive `outputs/archive/runs/diagnostics/20261121_133742_diser-one-frame-validation/expected-production-protocol.json` retains the original protocol. This ignored artifact must be obtained separately from a clean checkout. Existing-data verification uses the dataset's saved protocol. Run from the repository root with the pinned environment activated and set `DATASET` to the actual collection root.
 
 ```bash
 DATASET="/absolute/path/to/20261121_multitask_pretrain_25k_v2"
@@ -57,7 +57,7 @@ Transfer the prepared code once from bu-desktop, before starting the new collect
 
 ```bash
 rsync -av --progress \
-  /home/jungjae/project/ec518_project/outputs/diagnostics/20261205_additional5k-preparation/code/ \
+  "$HOME/project/ec518_project/outputs/archive/runs/diagnostics/20261205_additional5k-preparation/code/" \
   bu-desktop2:~/ec518_additional5k_v2/
 ```
 
@@ -145,7 +145,7 @@ To collect VAL later, finish TRAIN and release the simulator first. Use the same
 
 ```bash
 export CARLA_ROOT="$PWD/assets/carla/0.9.15"
-export PILOT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_diser-one-frame-pilot"
+export PILOT="$PWD/outputs/archive/runs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_diser-one-frame-pilot"
 plan=av_rig_design/configs/diser_random_six_pilot_v2.yaml
 .venv/bin/python -B -m av_rig_design.data_collection.diser_dataset --new \
   --config "$plan" --output "$PILOT" --split train --trial-limit 1 --server-root "$CARLA_ROOT"
@@ -176,6 +176,6 @@ See the [perception guide](diser_six_training.md) for the CPU DataLoader check a
 
 ## Previous protocols
 
-The retired catalog run saved 500 records from 50 trajectories. Its signal review and hash-bound annotation overlay remain under `outputs/diagnostics/20261121_123959_diser-randomized-six-validation/` on the BU desktop. Recomputing the overlay from scratch requires the retired raw NPZs.
+The retired catalog run saved 500 records from 50 trajectories. Its signal review and hash-bound annotation overlay remain under `outputs/archive/runs/diagnostics/20261121_123959_diser-randomized-six-validation/` on the BU desktop. Recomputing the overlay from scratch requires the retired raw NPZs.
 
 The randomized v1 pilot in the same archive also saved ten frames per trajectory. Its counts, timings and manifests describe that earlier protocol. Production begins with a new empty one-record-per-trajectory cohort.

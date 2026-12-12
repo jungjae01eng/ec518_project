@@ -1,0 +1,21 @@
+{
+  "attempt": {
+    "status": "diagnosed_partially_no_retry",
+    "source_revision": "5d12c87a7fc988fb9ee70f0b5b66e683facee4cc",
+    "remote_preflight_seconds": 210.38953002500057,
+    "local_preflight_seconds": 12.154502453049645,
+    "run_seconds": 527.2622828400008,
+    "error": "TimeoutError: teacher group missing frame399467",
+    "teacher_modality": "not recorded",
+    "completed_decisions": "unknown: ledger written after full18-decision chunk",
+    "server_link_mbps": 100,
+    "raw_fixed_six_case_payload_bytes": 2044182528
+  },
+  "local_deadline120_check": {
+    "frames": 36,
+    "sensor_receives": 756,
+    "missing_callbacks": 0,
+    "max_sensor_wait_seconds": 0.10769644193351269,
+    "ppo_smoke18": "pending"
+  }
+}

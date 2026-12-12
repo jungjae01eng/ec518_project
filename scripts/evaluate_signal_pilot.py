@@ -23,7 +23,7 @@ from av_rig_design.perception.cvt import load_multitask_from_stage2
 from av_rig_design.perception.training import _state_hashes
 
 STAGE2 = ARCHIVE/'project/outputs/stage2/stage2-10k-5epochs-9035149/step_checkpoints/epoch=4-step=25000.ckpt'
-DONOR = ROOT/'outputs/camera_design/experiment_b/20261205_distributed/workspace/assets/checkpoints/stage1.ckpt'
+DONOR = ROOT/'outputs/archive/runs/camera_design/experiment_b/20261205_distributed/workspace/assets/checkpoints/stage1.ckpt'
 GRID = (28, 50)  # one candidate every eight native RGB pixels
 ARMS = ('full_image', 'correct_view', 'gt_crop', 'predicted_crop',
         'fresh_full_image', 'top_crop', 'fresh_view')

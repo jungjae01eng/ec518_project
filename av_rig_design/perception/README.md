@@ -98,7 +98,7 @@ OMP_NUM_THREADS=2 EC518_RUN_CUDA_TESTS=0 CUDA_VISIBLE_DEVICES='' \
   python -B -m unittest discover -s tests/perception -t tests -v
 ```
 
-Default run directories are `outputs/training/stage1/<timestamp>_vehicle-bev` and `outputs/training/stage2/<timestamp>_multitask`, using `YYYYMMDD_HHMMSS` in `America/New_York`. Explicit output bases and run names remain available. Existing run directories and native multirun are refused.
+Default run directories are `outputs/archive/runs/training/stage1/<timestamp>_vehicle-bev` and `outputs/archive/runs/training/stage2/<timestamp>_multitask`, using `YYYYMMDD_HHMMSS` in `America/New_York`. Explicit output bases and run names remain available. Existing run directories and native multirun are refused.
 
 The November three-task profiles above require complete TRAIN/VAL/TEST manifests with 25,000/1,500/1,500 samples. The [fixed-six reconstruction](../../docs/diser_six_training.md) has separate profiles for its own TRAIN and VAL manifests. See the [verification report](../../docs/verification.md) for the limitations of native continuation and research performance.
 
@@ -110,7 +110,7 @@ From the BU checkout root, use the local EC518 environment and the archived 10k 
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
 PY="$PWD/.venv/bin/python"
 PILOT="$PWD/scripts/evaluate_signal_pilot.py"
-STAGE="$PWD/outputs/diagnostics/town03_signal_pilot_inputs"
+STAGE="$PWD/outputs/archive/runs/diagnostics/town03_signal_pilot_inputs"
 mkdir -p "$STAGE"
 "$PY" -B "$PILOT" file-list > "$STAGE/trials.txt"
 SCC=jungjae@scc1.bu.edu
@@ -123,7 +123,7 @@ rsync -av --files-from="$STAGE/trials.txt" "$SCC:$REMOTE/multitask_25k_v2/" "$ST
 After the check prints 200 verified scenes, launch the CPU comparison in the same shell.
 
 ```bash
-OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_town03-signal-pilot"
+OUT="$PWD/outputs/archive/runs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_town03-signal-pilot"
 nice -n 10 "$PY" -B "$PILOT" compare --data "$STAGE" --training-manifest "$STAGE/training-manifest.json" --output "$OUT"
 ```
 
@@ -150,7 +150,7 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS
   .venv/bin/python -B -m unittest tests.perception.test_signal_pilot -v
 ```
 
-Local verification on December 5 passed the 200-scene panel check and a seven-scene CPU extraction/fitting smoke test, including native-logit parity and unchanged PM state. The [smoke receipt](../../outputs/diagnostics/20261205_230537_town03-signal-smoke/result.json) is a local, ignored artifact. The subsequent [completed comparison](../../outputs/diagnostics/20261205_232124_town03-signal-pilot/metrics.json) measured 71.7% balanced accuracy for verified crops and 8.3% for learned crops with abstention on the visible-positive panel.
+Local verification on December 5 passed the 200-scene panel check and a seven-scene CPU extraction/fitting smoke test, including native-logit parity and unchanged PM state. The smoke receipt is archived locally at `outputs/archive/runs/diagnostics/20261205_230537_town03-signal-smoke/result.json`. The subsequent [completed comparison](../../outputs/mucar_v2/02-signal-localization/03-signal-pilot.json) measured 71.7% balanced accuracy for verified crops and 8.3% for learned crops with abstention on the visible-positive panel.
 
 The fresh output contains `panel.json`, `predictions.json`, `metrics.json` and `checkpoint.json`. If fewer than 20 candidate absences verify, repeat file-list, transfer, check and compare with the same larger `--absence-candidates` value at every step. Each additional candidate requires only its trial receipt and sample file.
 
@@ -165,14 +165,14 @@ From the BU checkout root, this command **launches CPU evaluation** into a fresh
 ```bash
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
-OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-localization-control"
+OUT="$PWD/outputs/archive/runs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-localization-control"
 nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py control \
-  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
-  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --data "$PWD/outputs/archive/runs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/archive/runs/diagnostics/20261205_232124_town03-signal-pilot" \
   --output "$OUT"
 ```
 
-Success prints original-prediction replay for every fold and an A–D table. The directory contains per-color recall, balanced accuracy, geometric/accepted center-inside-box coverage, D abstention/absence results, per-scene predictions, panel/provenance JSON and three fixed per-color PNG examples. Coverage distinguishes the selected verified head from any verified governing head. Abstentions remain misses across all 60 visible positives of each color. The [completed control](../../outputs/diagnostics/20261205_235229_signal-localization-control_retry/metrics.json) measured A/B/C/D-forced/D-abstain balanced accuracy of 71.7/63.9/36.7/35.0/8.3%. These saved results are local, ignored artifacts.
+Success prints original-prediction replay for every fold and an A–D table. The directory contains per-color recall, balanced accuracy, geometric/accepted center-inside-box coverage, D abstention/absence results, per-scene predictions, panel/provenance JSON and three fixed per-color PNG examples. Coverage distinguishes the selected verified head from any verified governing head. Abstentions remain misses across all 60 visible positives of each color. The [completed control](../../outputs/mucar_v2/02-signal-localization/04-localization-control.json) measured A/B/C/D-forced/D-abstain balanced accuracy of 71.7/63.9/36.7/35.0/8.3%. Full per-scene outputs and fitted models remain in the workstation archive.
 
 
 For the **8-, 4-, 2-, and 1-pixel grid comparison**, run the same control with `--grid-sweep`. It uses nested integer candidate grids retaining the original 8-pixel centers, the same verified head and camera, and unchanged crop sizes and clipping. Each fold fits its original reader once and reuses it across all spacings. The original predictions must reproduce before results are published.
@@ -180,11 +180,11 @@ For the **8-, 4-, 2-, and 1-pixel grid comparison**, run the same control with `
 ```bash
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
-OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-grid-spacing-control"
+OUT="$PWD/outputs/archive/runs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-grid-spacing-control"
 nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py control \
   --grid-sweep \
-  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
-  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --data "$PWD/outputs/archive/runs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/archive/runs/diagnostics/20261205_232124_town03-signal-pilot" \
   --output "$OUT"
 ```
 
@@ -202,22 +202,22 @@ From the BU checkout root, this command **launches locator fitting and CPU evalu
 ```bash
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
-OUT="$PWD/outputs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-native-pixel-locator"
+OUT="$PWD/outputs/archive/runs/diagnostics/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-native-pixel-locator"
 nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_pilot.py locator \
-  --data "$PWD/outputs/diagnostics/town03_signal_pilot_inputs" \
-  --reference "$PWD/outputs/diagnostics/20261205_232124_town03-signal-pilot" \
+  --data "$PWD/outputs/archive/runs/diagnostics/town03_signal_pilot_inputs" \
+  --reference "$PWD/outputs/archive/runs/diagnostics/20261205_232124_town03-signal-pilot" \
   --output "$OUT"
 ```
 
 Progress prints frozen-feature extraction, fold fitting, and held-out scene counts with elapsed time. Success reproduces all original fold predictions and prints `L_forced` and `L_abstain` alongside the original controls. Both report per-color recall, balanced accuracy and selected/any-governing-head center coverage. Positive abstentions count as misses. Only abstaining methods report absence false positives.
 
-The fresh output contains `metrics.json`, `predictions.json`, `panel.json`, `provenance.json`, three fixed per-color PNGs, and `fold_models.joblib` containing each fitted locator and unchanged reader. The figure marks original selection in magenta and new selection in red. The [completed native-pixel run](../../outputs/diagnostics/20261206_001923_signal-native-pixel-locator/metrics.json) measured 40.0% forced color balanced accuracy. A governing head was localized and read correctly in 24 of 180 visible-positive scenes.
+The fresh output contains `metrics.json`, `predictions.json`, `panel.json`, `provenance.json`, three fixed per-color PNGs, and `fold_models.joblib` containing each fitted locator and unchanged reader. The figure marks original selection in magenta and new selection in red. The [completed native-pixel run](../../outputs/mucar_v2/02-signal-localization/06-native-pixel-locator.json) measured 40.0% forced color balanced accuracy. A governing head was localized and read correctly in 24 of 180 visible-positive scenes.
 
 This is an exploratory Town03 localization comparison, not an independently tested signal model. Earlier panel results informed the design, the frozen PM previously saw other Town03 scenes, and absence cases occupy different junctions from positive cases. A successful result still needs independent-scene evaluation before use in camera-design rewards.
 
 ## Detect traffic lights before selecting the governing head
 
-The [selection audit](../../outputs/diagnostics/20261206_signal_detection_audit/summary.json) found no traffic-light pixels anywhere in 146 of 152 missed crops. This manual CPU control uses the same 200 Town03 scenes and 11 junction folds. It fits a small stride-one RGB heatmap to same-frame CARLA traffic-light pixels, including lights belonging to other approaches. A negative requires a labeled non-light surface at valid depth. Unassigned pixels and invalid or far depth are ignored.
+The [selection audit](../../outputs/mucar_v2/02-signal-localization/11-supervision-audit.json) found no traffic-light pixels anywhere in 146 of 152 missed crops. This manual CPU control uses the same 200 Town03 scenes and 11 junction folds. It fits a small stride-one RGB heatmap to same-frame CARLA traffic-light pixels, including lights belonging to other approaches. A negative requires a labeled non-light surface at valid depth. Unassigned pixels and invalid or far depth are ignored.
 
 **Launch on bu-desktop** from the repository root. Required local inputs are the staged payloads, the completed native-pixel run with its saved fold models, and the original Stage 2 checkpoint and matching Stage 1 donor used by the pilot.
 
@@ -225,7 +225,7 @@ The [selection audit](../../outputs/diagnostics/20261206_signal_detection_audit/
 cd /home/jungjae/project/ec518_project
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-BASE="$PWD/outputs/diagnostics"
+BASE="$PWD/outputs/archive/runs/diagnostics"
 OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-detection-first"
 nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_detection.py \
   --data "$BASE/town03_signal_pilot_inputs" \
@@ -245,7 +245,7 @@ The completed detection-first run reached top-10 governing-surface coverage of 4
 cd /home/jungjae/project/ec518_project
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-BASE="$PWD/outputs/diagnostics"
+BASE="$PWD/outputs/archive/runs/diagnostics"
 OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-hard-negatives"
 nice -n 10 .venv/bin/python -B -u scripts/evaluate_signal_detection.py \
   --hard-negatives \
@@ -266,7 +266,7 @@ This manual CPU command fits the original 1,753-parameter detector on 12 fixed s
 cd /home/jungjae/project/ec518_project
 export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-BASE="$PWD/outputs/diagnostics"
+BASE="$PWD/outputs/archive/runs/diagnostics"
 OUT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_signal-learnability"
 nice -n 10 .venv/bin/python -B -u scripts/signal_detector_learnability.py \
   --data "$BASE/town03_signal_pilot_inputs" \
@@ -278,7 +278,7 @@ The diagnostic needs the staged NPZs and saved panel. It uses the RGB detector i
 
 Low sampled loss with weak dense predictions motivates sampling/coverage review. Weak fitting after the extended schedule motivates capacity or optimization checks. Good fitting with weak held-junction scores motivates a larger training cohort. High raw governing rank followed by suppression identifies proposal-selection loss.
 
-The [local supervision audit](../../outputs/diagnostics/20261206_signal_systematic_review/DATA_REVIEW.md) found 3,857 generic light regions in existing Town05 VAL but zero eligible governing labels. Town05 can evaluate generic detection, while governing-state evaluation requires resolving its association evidence. The full 10k/25k payloads need separate access for a larger semantic inventory. Their historical crop evidence supports using existing data before requesting new collection.
+The [local supervision audit](../../outputs/mucar_v2/02-signal-localization/11-supervision-audit.json) found 3,857 generic light regions in existing Town05 VAL but zero eligible governing labels. Town05 can evaluate generic detection, while governing-state evaluation requires resolving its association evidence. The full 10k/25k payloads need separate access for a larger semantic inventory. Their historical crop evidence supports using existing data before requesting new collection.
 
 ### Dense signal fitting comparison
 
@@ -326,7 +326,7 @@ This keeps abundant easy background from dominating while exposing all known bac
 cd /home/jungjae/project/ec518_project
 export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-BASE="$PWD/outputs/diagnostics"
+BASE="$PWD/outputs/archive/runs/diagnostics"
 STAMP=$(TZ=America/New_York date +%Y%m%d_%H%M%S)
 
 for VARIANT in dense_a dense_b; do

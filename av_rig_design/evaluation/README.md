@@ -94,34 +94,39 @@ See the [evaluation tests](../../tests/evaluation/test_evaluation.py), [pipeline
 
 ## Recorded second-camera diagnostic
 
-Run [evaluate_ppo_camera_addition.py](../../scripts/evaluate_ppo_camera_addition.py) from the repository root. This separate counterfactual diagnostic deliberately compares one versus two cameras; it does not relax the equal-camera-count requirement of the main research comparison API.
+The recorded comparison used the original placement action at decision 2 in three complete episodes. It tested the skipped addition and five fixed random placements independently against their own one-camera baseline. [Camera rigs](../../outputs/ppo_diagnostics/01-camera-rigs.json) · [Paired results](../../outputs/ppo_diagnostics/01-camera-addition.csv)
 
-External inputs are the completed ledger window3853–3960, its segment `run.json` and settings, candidate deployed source, the complete paired checkpoint3852, canonical scene annotations, panels, reviewed ROI assets, and original Stage1/Stage2 checkpoint files. The runner accepts the bounded SCC directory mirror under `--inputs`. By default it uses the retained local checkpoint copies under `outputs/diagnostics/20261205_011201_tesu-ppo-vehicle-lane/assets/checkpoints/`; `--stage1` and `--stage2` can relocate them, but their hashes must match the paired run provenance. These are external artifacts, not files supplied by a clean checkout.
+To prepare a new plan, use an isolated checkout of `2ffd488419786faa705c69a8f81f2171f990a2f2`. Its environment step and score functions match the saved source-parity checks. The current environment step has changed and fails those checks. The deployed source was recovered from the teammate handoff. Run provenance supports matching the checked functions but does not identify the entire original working tree.
 
-**CPU input preparation only:** set `INPUTS` to the actual transferred directory. A new output is required on every invocation. Missing artifacts or incompatible provenance stop preparation.
+**CPU preparation.** Start in the current project root on bu-desktop. Set `REPRO_SRC` to the absolute path of the isolated checkout. The handoff contains the transitions, settings, paired step-3852 bundle, canonical annotations and camera-panel assets. The Stage 1 and 2 donor hashes are verified against the run.
 
 ```bash
-cd /home/jungjae/project/ec518_project
-export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
+PROJECT="$PWD"
+: "${REPRO_SRC:?Set REPRO_SRC to the absolute path of the isolated baseline checkout}"
+test "$(git -C "$REPRO_SRC" rev-parse HEAD)" = 2ffd488419786faa705c69a8f81f2171f990a2f2 || exit 1
+export PYTHONPATH="$REPRO_SRC:$REPRO_SRC/av_rig_design/cross_view_transformers"
+export TORCH_HOME="$PROJECT/.cache/torch" CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-INPUTS="$PWD/outputs/diagnostics/ppo-second-camera-inputs.8oZAn1"
-OUT="$PWD/outputs/diagnostics/$(date +%Y%m%d_%H%M%S)_ppo-second-camera-prepare"
-nice -n 10 .venv/bin/python -B scripts/evaluate_ppo_camera_addition.py \
-  --inputs "$INPUTS" --output "$OUT" --prepare-only
+DIAG="$PROJECT/outputs/archive/runs/diagnostics"
+INPUTS="$DIAG/ppo-second-camera-inputs.8oZAn1"
+DONORS="$DIAG/20261205_011201_tesu-ppo-vehicle-lane/assets/checkpoints"
+OUT="$DIAG/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_ppo-second-camera-prepare"
+nice -n 10 "$PROJECT/.venv/bin/python" -B "$REPRO_SRC/scripts/evaluate_ppo_camera_addition.py" \
+  --inputs "$INPUTS" --stage1 "$DONORS/stage1.ckpt" --stage2 "$DONORS/stage2.ckpt" \
+  --output "$OUT" --prepare-only
 ```
+
+These canonical archive paths create a fresh plan identity. Replaying the original saved captures requires the historical source and the original path strings bound into their plan. The output index identifies the workstation archive and historical path mappings. [Output index](../../outputs/README.md)
 
 Success writes `plan.json`. It pins the first, lower-middle and last episode (starts3853,3901,3955), the exact saved first camera and decision2 action, and five additional cameras sampled once using NumPy PCG64 seed20261206. Every physical dimension is sampled independently and uniformly within the native bounds; the same five mounts are reused across the three episodes and all scenes. A missing skipped camera is explicitly unavailable, never replaced. The source check distinguishes candidate-source agreement from proof of which code actually executed historically.
 
 **Manual rendering and frozen scoring:** only after input preparation passes, allocate a separate local CARLA0.9.15 server on RPC2070, with streaming2071 and secondary2072. Do not attach to the active PPO or collection server. The evaluator requires explicit exclusive ownership and rejects an occupied/synchronous world. It starts no server itself. CPU inference still requires CARLA GPU rendering; wait until this can run without contention. Keep the server in its own terminal, using the existing CARLA installation and launch procedure. The evaluator loads the recorded design-validation map through the existing owner.
 
 ```bash
-# Run from the repository root after allocating the separate server.
-export PYTHONPATH="$PWD" CUDA_VISIBLE_DEVICES=''
-export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-INPUTS="$PWD/outputs/diagnostics/ppo-second-camera-inputs.8oZAn1"
-OUT="$PWD/outputs/diagnostics/$(date +%Y%m%d_%H%M%S)_ppo-second-camera"
-nice -n 10 .venv/bin/python -B -u scripts/evaluate_ppo_camera_addition.py \
-  --inputs "$INPUTS" --output "$OUT" \
+# In the prepared shell, after allocating the separate server, choose a fresh output.
+OUT="$DIAG/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_ppo-second-camera"
+nice -n 10 "$PROJECT/.venv/bin/python" -B -u "$REPRO_SRC/scripts/evaluate_ppo_camera_addition.py" \
+  --inputs "$INPUTS" --stage1 "$DONORS/stage1.ckpt" --stage2 "$DONORS/stage2.ckpt" --output "$OUT" \
   --render --host 127.0.0.1 --port 2070 --exclusive-server
 ```
 
@@ -142,16 +147,28 @@ CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 .venv/bin/python -B -m unittest \
 
 All conditions use the canonical stationary-actor protocol, NPC-plus-static vehicle targets excluding ego, and each site's pinned canonical lane/validity targets. Fresh teacher observations are retained but do not change the scored lane mask. This isolates density/rig effects within that protocol, not moving versus stationary traffic or capture warmup. Captures are sequential with six model cameras; scene geometry matches, but photometry need not be bit-identical. Dense layouts must be content-distinct. Fifteen-NPC sampling precedes its nested two-NPC replay; rig order is counterbalanced, density order is not.
 
-**Local prerequisites.** Run from the repository root with the existing `.venv`, CARLA 0.9.15 SDK/assets, cached EfficientNet weights, and at least 2 GiB free. This diagnostic currently depends on BU-specific external paths: `outputs/diagnostics/ppo-second-camera-inputs.8oZAn1/`, the archived pre-PPO Stage 2 checkpoint and its Stage 1 donor under `outputs/archive/collaboration/20261204_203101_yjpark86.DaFWAC/project/outputs/`, the completed V2 checkpoint under `outputs/imports/scc-job-9120376/run/checkpoints/last.ckpt`, and `.tools/worktrees/v2-stage1` for the native V2 factory. The three checkpoint hashes, source, acquisition assets and reference captures are verified and pinned. These inputs are not supplied by a clean checkout. `--inputs` and `--model-code` relocate the handoff/factory; checkpoint identities and local defaults are explicit in the script.
+**Source and inputs.** The retained plan’s evaluator and model sources, scene assets and donors have 178 protected file hashes. The eight shared capture and geometry modules match the V2 worktree at main revision `2ffd488419786faa705c69a8f81f2171f990a2f2`. The current main `simulation/contracts.py` has changed. Preserve the original plan and source-parity check when reusing these results.
 
-**Prepare only; no simulator connection or model inference:**
+Fresh plans require the V2 worktree at `.tools/worktrees/v2-stage1`, the archived handoff under `outputs/archive/runs/diagnostics/ppo-second-camera-inputs.8oZAn1/`, the V1 donors under `outputs/archive/collaboration/`, the V2 checkpoint at `outputs/archive/scc/scc-job-9120376/run/checkpoints/last.ckpt`, and cached EfficientNet weights. The pinned evaluator reaches the V2 donor through its preserved historical path. The output index lists the historical mappings on bu-desktop. [Output index](../../outputs/README.md)
+
+**Prepare a fresh experiment on CPU.** The snippet assumes an isolated checkout of the revision above with no pre-existing `outputs` entry. Its local link supplies the workspace’s retained inputs. All new results go to a fresh directory in the current workspace. For the original archived plan, use the recorded runtime and paths when verifying its historical hashes.
 
 ```bash
-cd /home/jungjae/project/ec518_project
-export CUDA_VISIBLE_DEVICES=''
+PROJECT="$PWD"
+: "${REPRO_SRC:?Set REPRO_SRC to the absolute path of the isolated baseline checkout}"
+test "$(git -C "$REPRO_SRC" rev-parse HEAD)" = 2ffd488419786faa705c69a8f81f2171f990a2f2 || exit 1
+if [ ! -e "$REPRO_SRC/outputs" ] && [ ! -L "$REPRO_SRC/outputs" ]; then
+  ln -s "$PROJECT/outputs" "$REPRO_SRC/outputs"
+fi
+test "$(realpath "$REPRO_SRC/outputs")" = "$(realpath "$PROJECT/outputs")" || exit 1
+export CUDA_VISIBLE_DEVICES='' TORCH_HOME="$PROJECT/.cache/torch"
 export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-OUT="$PWD/outputs/diagnostics/$(date +%Y%m%d_%H%M%S)_density-rig-factorial"
-.venv/bin/python -B scripts/evaluate_ppo_distribution_shift.py prepare --output "$OUT"
+EVALUATOR="$REPRO_SRC/scripts/evaluate_ppo_distribution_shift.py"
+PY="$PROJECT/.venv/bin/python"
+DIAG="$PROJECT/outputs/archive/runs/diagnostics"
+OUT="$DIAG/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_density-rig-factorial"
+"$PY" -B "$EVALUATOR" prepare --model-code "$PROJECT/.tools/worktrees/v2-stage1" \
+  --inputs "$DIAG/ppo-second-camera-inputs.8oZAn1" --output "$OUT"
 python3 -m json.tool "$OUT/plan.json"
 ```
 
@@ -169,7 +186,7 @@ Do not start a duplicate server or stop an unrelated process. The capture comman
 **Launch the bounded capture manually:**
 
 ```bash
-nice -n 10 .venv/bin/python -B -u scripts/evaluate_ppo_distribution_shift.py capture \
+nice -n 10 "$PY" -B -u "$EVALUATOR" capture \
   --output "$OUT" --host 127.0.0.1 --port 2070 --exclusive-server
 ```
 
@@ -178,7 +195,7 @@ Rerun this same command to resume verified captures. Existing raw files are neve
 **Launch offline CPU evaluation after capture:**
 
 ```bash
-nice -n 10 .venv/bin/python -B -u scripts/evaluate_ppo_distribution_shift.py evaluate --output "$OUT"
+nice -n 10 "$PY" -B -u "$EVALUATOR" evaluate --output "$OUT"
 python3 -m json.tool "$OUT/evaluation/complete.json"
 ```
 
@@ -188,4 +205,4 @@ The pre-PPO Stage 2 and completed V2 model stay in evaluation mode with gradient
 
 Visibility uses semantic/depth points inside recorded vehicle boxes for confirmed visible objects; wholly out-of-frustum objects are nonvisible; unmatched in-view cases remain unknown. Reported strata are positive vehicle-footprint recall/counts, not per-cell visibility or precision over background. Original full-BEV metrics remain unchanged.
 
-**Verification evidence:** the final CPU smoke receipt is [complete.json](../../outputs/diagnostics/20261207_distribution_shift_verified/smoke/complete.json). The user subsequently completed all 24 captures and 48 CPU model inferences; [completion receipt](../../outputs/diagnostics/20261207_distribution_shift_verified/evaluation/complete.json) confirms unchanged frozen state. All four cells remained weak: pooled vehicle IoU at prediction threshold 0.4 ranged 4.30–8.88% for Stage 2 and 3.03–6.61% for V2. Density effects varied by arrangement; neither two NPCs nor the sampled random rig restored native-validation performance. See [saved results](../../outputs/diagnostics/20261207_distribution_shift_verified/evaluation/results.json). This small diagnostic does not establish readiness for frozen-perception PPO.
+**Completed experiment.** All 24 captures and 48 CPU model evaluations passed the frozen-state check. Across the four conditions, pooled vehicle IoU at threshold 0.4 ranged from 4.30% to 8.88% for pre-PPO Stage 2 and from 3.03% to 6.61% for V2. Density effects varied across arrangements. The original `smoke/complete.json` and `evaluation/complete.json` are in the private `outputs/archive/runs/diagnostics/20261207_distribution_shift_verified/` run. [Per-scene metrics](../../outputs/ppo_diagnostics/04-factorial-scenes.csv) · [Paired effects](../../outputs/ppo_diagnostics/04-factorial-contrasts.json)

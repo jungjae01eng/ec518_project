@@ -1,0 +1,7 @@
+job,run,status,evidence,source_log,checkpoint_files
+9019514,stage2-10k-weighted-9019514,failed,Fresh output directory already existed,ec518_stage2_trial.o9019514,0
+9023008,stage2-10k-weighted-9023008,failed,Scheduler rejected the physical batch / epoch count,ec518_stage2_trial.o9023008,0
+9023792,stage2-10k-weighted-9023792,failed,Stage 1 donor provenance rejected,ec518_stage2_trial.o9023792,0
+9028608,smoke-9028608,passed smoke,"PASS after two updates, validation, save/reload, three-head inference",ec518_s2_smoke.o9028608,1
+9034248,stage2-10k-weighted-9034248,reached final epoch,"One training epoch reached 100%, checkpoint at step 5000",ec518_stage2_trial.o9034248,6
+9035149,stage2-10k-5epochs-9035149,completed,25 windows of 1000 steps verified in scheduler log,ec518_s2_5epoch.o9035149,26

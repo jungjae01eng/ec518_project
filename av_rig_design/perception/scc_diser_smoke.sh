@@ -13,7 +13,7 @@ export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONDONTWRIT
 export TORCH_HOME="${TORCH_HOME:-$EC518_REPO/.cache/torch}"
 test -r "$TORCH_HOME/hub/checkpoints/efficientnet-b4-6ed6700e.pth"
 export MPLCONFIGDIR="${TMPDIR:-/tmp}/ec518-mpl-$JOB_ID"
-out="${EC518_SMOKE_OUT:-$EC518_REPO/outputs/diagnostics}/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_diser-six-smoke-$JOB_ID"
+out="${EC518_SMOKE_OUT:-$EC518_REPO/outputs/archive/runs/diagnostics}/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_diser-six-smoke-$JOB_ID"
 mkdir -p "$(dirname "$out")"
 mkdir "$out"
 "$EC518_PYTHON" -B -m av_rig_design.perception.diser_smoke --mode inputs --data-root "$EC518_DATA_ROOT" \

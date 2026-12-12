@@ -1,0 +1,68 @@
+{
+  "scope": "Local desktop smoke of the prepared SCC kit. The receipt establishes one CPU optimizer update.",
+  "saved_sha256": "9a82fbc006bacb7c0d311fb2aaea11ca9b48664701c4acb0a64e6b7a4a145e7f",
+  "receipt": {
+    "passed": true,
+    "device": "cpu",
+    "device_name": "CPU",
+    "utc": "2026-11-18T17:04:47.586011+00:00",
+    "native_config": "cvt_ec518_stage2",
+    "stage1_sha256": "6cb42aabd5b095db9e5ce69ce5f6d8903d594b149eca0214674bb21f60821f95",
+    "matched_cvt_state_tensors": 435,
+    "fresh_head_tensors": [
+      "lane_head.bias",
+      "lane_head.weight",
+      "signal_head.0.bias",
+      "signal_head.0.weight",
+      "signal_head.3.bias",
+      "signal_head.3.weight"
+    ],
+    "train_manifest_sha256": "ebf223c7923c35395b5f1ac59a4ab97cf05ab0173eb0e3abe9234a22b29b96a0",
+    "native_training_metrics_constructed": false,
+    "records": [
+      {
+        "sample_id": "train-0000000",
+        "sha256": "624b304ed7eeecf52805cb9d348e0d5ac50a3d1739570fad12edee24e54cee76",
+        "cameras": 4,
+        "preupdate_vehicle_max_abs_difference": 0.0,
+        "signal_eligible": true,
+        "signal_state": 2,
+        "lane_valid_cells": 8725,
+        "lane_unknown_cells": 31275,
+        "unknown_lane_gradient_nonzeros": 0,
+        "signal_loss": 1.3582830429077148,
+        "signal_logit_gradient_l1": 1.485796332359314
+      },
+      {
+        "sample_id": "train-0000009",
+        "sha256": "7340753941382ed58c17d10791fcf644d32e67faf743b28e7e5da9b1393845e4",
+        "cameras": 2,
+        "preupdate_vehicle_max_abs_difference": 0.0,
+        "signal_eligible": false,
+        "signal_state": -1,
+        "lane_valid_cells": 10296,
+        "lane_unknown_cells": 29704,
+        "unknown_lane_gradient_nonzeros": 0,
+        "signal_loss": 0.0,
+        "signal_logit_gradient_l1": 0.0
+      }
+    ],
+    "update_sample": "train-0000000",
+    "optimizer": "AdamW",
+    "optimizer_states_before": 0,
+    "optimizer_states_after": 276,
+    "scheduler_updates": 1,
+    "allocated_updates": 1,
+    "loss_total": 2.08988618850708,
+    "losses": {
+      "vehicle": 0.02035493589937687,
+      "lane": 0.6713426113128662,
+      "signal": 1.398188591003418
+    },
+    "head_gradient_l2": {
+      "vehicle": 0.0027597355656325817,
+      "lane": 10.291281700134277,
+      "signal": 315.814697265625
+    }
+  }
+}

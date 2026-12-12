@@ -1,0 +1,166 @@
+# Resolved run hyperparameters, from stage2/bu-runs/20261118_122827_multitask/hparams.yaml.
+# Original SHA-256: 835bb07935e7ad148a70709d81a02a38f0f0d664d3f7a3ba7e1255bcb35e872a
+# Angle-bracket roots replace machine-specific filesystem prefixes.
+experiment:
+  project: ec518_stage2_multitask
+  uuid: 20261118_122827_multitask
+  save_dir: <outputs>/training/stage2/bu-runs
+  seed: 2022
+  checkpoint_interval: 0
+  log_image_interval: 500
+  checkpoint_path: <outputs>/training/stage2/bu-runs/20261118_122827_multitask/checkpoints
+  resume_checkpoint: null
+  logger: tensorboard
+  callbacks:
+  - _target_: stage2_epoch.Stage2Epoch
+  - _target_: stage2_cursor.Stage2Cursor
+  native_resume_contract:
+    version: 1
+    configuration:
+      model:
+        _target_: multitask_perception.build_multitask_from_stage1
+        checkpoint_path: <outputs>/training/stage1/20261118_011918_vehicle-epochs02-40/checkpoints/epoch-02.ckpt
+      loss:
+        _target_: multitask_perception.MultiTaskLoss
+      optimizer:
+        lr: 0.004
+        weight_decay: 1.0e-07
+      scheduler:
+        div_factor: 10
+        pct_start: 0.3
+        final_div_factor: 10
+        max_lr: 0.004
+        total_steps: 25000
+        cycle_momentum: false
+      data:
+        dataset: carla_manifest
+        num_classes: 1
+        version: v1.0-trainval
+        dataset_dir: <datasets>/ec518_multitask_20261115/train
+        labels_dir: <datasets>/ec518_multitask_20261115/train
+        cameras:
+        - - 0
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+        label_indices: null
+        pitch_adjust: 0
+        noadjust: false
+        multi: none
+        random_angle: false
+        bev:
+          h: 200
+          w: 200
+          h_meters: 100.0
+          w_meters: 100.0
+          offset: 0.0
+        augment: none
+        image:
+          h: 224
+          w: 400
+          top_crop: 46
+        val_dir: <datasets>/ec518_multitask_20261115/val
+        test_dir: <datasets>/ec518_multitask_20261115/test
+        expected_task: ec518_multitask
+        load_multitask_targets: true
+        require_complete: true
+        expected_train_samples: 25000
+        expected_val_samples: 1500
+        expected_test_samples: 1500
+      loader:
+        batch_size: 1
+        num_workers: 4
+        pin_memory: true
+        prefetch_factor: 4
+      trainer:
+        precision: 32
+        gradient_clip_val: 5.0
+        sync_batchnorm: false
+    sources:
+      kind: carla_manifest_sha256
+      manifests:
+        train: ebf223c7923c35395b5f1ac59a4ab97cf05ab0173eb0e3abe9234a22b29b96a0
+        val: ce7960a507241fb4d6faf8a87fe90c70b9246b4976d0b7a9640f47a3f1e969f3
+        test: a2d2a9744abb2a32ee2d25e8f4d5615eed1617bd7c28b4af5fbecd2fd06a163f
+      initialization_checkpoint_sha256: 6cb42aabd5b095db9e5ce69ce5f6d8903d594b149eca0214674bb21f60821f95
+loader:
+  batch_size: 1
+  num_workers: 4
+  pin_memory: true
+  prefetch_factor: 4
+optimizer:
+  lr: 0.004
+  weight_decay: 1.0e-07
+scheduler:
+  div_factor: 10
+  pct_start: 0.3
+  final_div_factor: 10
+  max_lr: 0.004
+  total_steps: 25000
+  cycle_momentum: false
+trainer:
+  max_steps: 25000
+  log_every_n_steps: 50
+  gpus: 1
+  precision: 32
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  check_val_every_n_epoch: 1
+  val_check_interval: 1.0
+  num_sanity_val_steps: 0
+  gradient_clip_val: 5.0
+  sync_batchnorm: false
+  max_epochs: 1
+data:
+  dataset: carla_manifest
+  num_classes: 1
+  version: v1.0-trainval
+  dataset_dir: <datasets>/ec518_multitask_20261115/train
+  labels_dir: <datasets>/ec518_multitask_20261115/train
+  cameras:
+  - - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+  label_indices: null
+  pitch_adjust: 0
+  noadjust: false
+  multi: none
+  random_angle: false
+  bev:
+    h: 200
+    w: 200
+    h_meters: 100.0
+    w_meters: 100.0
+    offset: 0.0
+  augment: none
+  image:
+    h: 224
+    w: 400
+    top_crop: 46
+  val_dir: <datasets>/ec518_multitask_20261115/val
+  test_dir: <datasets>/ec518_multitask_20261115/test
+  expected_task: ec518_multitask
+  load_multitask_targets: true
+  require_complete: true
+  expected_train_samples: 25000
+  expected_val_samples: 1500
+  expected_test_samples: 1500
+visualization: null
+model:
+  _target_: av_rig_design.perception.cvt.build_multitask_from_stage1
+  checkpoint_path: <outputs>/training/stage1/20261118_011918_vehicle-epochs02-40/checkpoints/epoch-02.ckpt
+loss:
+  _target_: av_rig_design.perception.losses.MultiTaskLoss
+metrics:
+  vehicle_iou:
+    _target_: cross_view_transformer.metrics.IoUMetric
+    label_indices: null
+  lane_iou:
+    _target_: cross_view_transformer.metrics.MaskedLaneIoU
+  signal:
+    _target_: cross_view_transformer.metrics.EligibleSignalAccuracy

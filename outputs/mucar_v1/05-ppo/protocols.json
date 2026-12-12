@@ -1,0 +1,1461 @@
+{
+  "40f886a8e3ef45d8": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 504,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 1512
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 18
+  },
+  "d723b179d2dd5136": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 54,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": null,
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 162
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": null,
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 18
+  },
+  "37a8676cd6d12bc3": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 5004,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 15012
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 36
+  },
+  "e06eeaf81098127c": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 504,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": null,
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 1512
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": null,
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 18
+  },
+  "185e37465efa3595": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "fixed_camera_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 5004,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 15012
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 36
+  },
+  "bbea77b55c2f135d": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "fixed_camera_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 10008,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 15012,
+      "restart_timestep": 5004
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 36
+  },
+  "a5fa34c1e8386494": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "fixed_camera_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 15012,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 15012,
+      "restart_timestep": 10008
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 36
+  },
+  "29fb33f3365b0d23": {
+    "profile": {
+      "version": 1,
+      "experiment": "B",
+      "canonical_annotations": null,
+      "environment": {
+        "fixed_camera_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "single_cam": false,
+        "episode_len": 6,
+        "objective": "joint",
+        "updates_per_case": 1,
+        "cam_threshold": 0.5,
+        "reward_weights": {
+          "vehicle": 0.5,
+          "lane": 0.5,
+          "signal": 0.0
+        }
+      },
+      "perception": {
+        "architecture": "MultiTaskPerception",
+        "loss_coefficients": {
+          "vehicle": 1.0,
+          "lane": 0.01,
+          "signal": 0.001
+        },
+        "common_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt"
+      },
+      "budget": {
+        "search_timesteps": 29988,
+        "final_adaptation_updates": null
+      },
+      "ppo": {
+        "n_steps": 18,
+        "batch_size": 6,
+        "n_epochs": 10,
+        "learning_rate": 0.0003,
+        "seed": 2022
+      },
+      "references": {
+        "fixed_rig": [
+          [
+            1.72200568478,
+            -0.00475453292289,
+            1.49491291905,
+            0.0,
+            0.0,
+            64.5614792846793
+          ],
+          [
+            -1.7,
+            0.0,
+            1.5,
+            0.0,
+            180.0,
+            85.0
+          ],
+          [
+            1.7,
+            0.8,
+            1.5,
+            0.0,
+            60.0,
+            85.0
+          ],
+          [
+            1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -60.0,
+            85.0
+          ],
+          [
+            -1.7,
+            0.8,
+            1.5,
+            0.0,
+            120.0,
+            85.0
+          ],
+          [
+            -1.7,
+            -0.8,
+            1.5,
+            0.0,
+            -120.0,
+            85.0
+          ]
+        ],
+        "random_count": 3,
+        "seed": 20261115
+      },
+      "evaluation_threshold": 0.4
+    },
+    "input_hashes": {
+      "panels": "db936c0fa9ee70667c7f177367fdeb0bd4ed5449b2c2e640296e41aebead71a0",
+      "canonical_annotations": "16e8d45c93fbf3ae97e5f1d3a9d5e6b1ae376fdf46f7b0a8b52921a4329fd20f",
+      "perception_checkpoint": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+      "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+    },
+    "pm_schedule": {
+      "max_lr": 0.0004,
+      "weight_decay": 0.01,
+      "total_steps": 44928,
+      "restart_timestep": 15012
+    },
+    "panel_specification": {
+      "train": [
+        {
+          "scene_id": "train-red",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "train-yellow",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "train-green",
+          "layout_id": "train",
+          "approach_id": "103:24:0:-1",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ],
+      "design_validation": [
+        {
+          "scene_id": "design_validation-red",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "scene_id": "design_validation-yellow",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "scene_id": "design_validation-green",
+          "layout_id": "design_validation",
+          "approach_id": "53:4:0:-1",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ]
+    },
+    "canonical_annotations": "ppo_vehicle_lane_54/canonical_9081793/manifest.json",
+    "perception_checkpoint": "outputs/signal_validation/finetune_9062482/best_signal.ckpt",
+    "policy_initializer": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+    "chunk_timesteps": 36
+  }
+}

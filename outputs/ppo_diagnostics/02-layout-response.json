@@ -1,0 +1,191 @@
+{
+  "target_matches": {
+    "design_validation:design_validation": {
+      "target_sha256": "1c450e1fec407b0e474d21bfb9d146663a6d0d58bb10c50e65932f91a8615f01",
+      "positive_cells": 834,
+      "iou_min": 0.029055690072639227,
+      "iou_max": 0.029073288915808602,
+      "mask_xor_min": 1603,
+      "mask_xor_max": 1604,
+      "exact_matches": 0
+    },
+    "train:train": {
+      "target_sha256": "c31fbc3d9f7fcfa99185075b47efa67a33640235f4d4b1319589945a59510cb8",
+      "positive_cells": 866,
+      "iou_min": 0.9988452655889145,
+      "iou_max": 1.0,
+      "mask_xor_min": 0,
+      "mask_xor_max": 1,
+      "exact_matches": 107
+    }
+  },
+  "adaptation": {
+    "checkpoint_sha256": "9ef62fb1a67233b9ba1b8e51e560706aa3220cd6ab9615ef744c05f4d959f6be",
+    "timesteps": 3852,
+    "environment_optimizer_steps": 11226,
+    "perception_optimizer_steps": 11226,
+    "scheduler_last_epoch": 11226,
+    "updates_per_case": 1,
+    "panels": {
+      "design_validation": [
+        {
+          "approach_id": "53:4:0:-1",
+          "layout_id": "design_validation",
+          "scene_id": "design_validation-red",
+          "scene_seed": 20261202,
+          "signal_state": 0
+        },
+        {
+          "approach_id": "53:4:0:-1",
+          "layout_id": "design_validation",
+          "scene_id": "design_validation-yellow",
+          "scene_seed": 20261202,
+          "signal_state": 1
+        },
+        {
+          "approach_id": "53:4:0:-1",
+          "layout_id": "design_validation",
+          "scene_id": "design_validation-green",
+          "scene_seed": 20261202,
+          "signal_state": 2
+        }
+      ],
+      "train": [
+        {
+          "approach_id": "103:24:0:-1",
+          "layout_id": "train",
+          "scene_id": "train-red",
+          "scene_seed": 20261201,
+          "signal_state": 0
+        },
+        {
+          "approach_id": "103:24:0:-1",
+          "layout_id": "train",
+          "scene_id": "train-yellow",
+          "scene_seed": 20261201,
+          "signal_state": 1
+        },
+        {
+          "approach_id": "103:24:0:-1",
+          "layout_id": "train",
+          "scene_id": "train-green",
+          "scene_seed": 20261201,
+          "signal_state": 2
+        }
+      ]
+    },
+    "targets": {
+      "design_validation:design_validation": {
+        "positive_cells": 834,
+        "tensor_sha256": "b505b5f73c6a2c4be8a305182d1b4d163374a0d403f14b123f3a52b20ecc5d22",
+        "file_sha256": "1c450e1fec407b0e474d21bfb9d146663a6d0d58bb10c50e65932f91a8615f01"
+      },
+      "train:train": {
+        "positive_cells": 866,
+        "tensor_sha256": "80bd4c8b1e82a32d9e3194824400df7711dfe3a072ab12ff176e6b7803fedec7",
+        "file_sha256": "c31fbc3d9f7fcfa99185075b47efa67a33640235f4d4b1319589945a59510cb8"
+      }
+    },
+    "count_interpretation": "11226 completed updates recorded; one canonical TRAIN mask per update follows retained panel proofs and inspected loop. Full pre3852 per-update ledger and historical source attestation unavailable.",
+    "replay": "No historical PM sample buffer or random PM replay sampling in inspected live path."
+  },
+  "rows": [
+    {
+      "model": "original_stage2",
+      "layout": "A_canonical_train",
+      "actual": {
+        "iou": 0.004371584699453552,
+        "tp": 4,
+        "fp": 49,
+        "fn": 862
+      },
+      "canonical_train": {
+        "iou": 0.004371584699453552,
+        "tp": 4,
+        "fp": 49,
+        "fn": 862
+      },
+      "predicted_cells": 53
+    },
+    {
+      "model": "original_stage2",
+      "layout": "B_changed_npcs",
+      "actual": {
+        "iou": 0.0949367088607595,
+        "tp": 90,
+        "fp": 154,
+        "fn": 704
+      },
+      "canonical_train": {
+        "iou": 0.016483516483516484,
+        "tp": 18,
+        "fp": 226,
+        "fn": 848
+      },
+      "predicted_cells": 244
+    },
+    {
+      "model": "step3852",
+      "layout": "A_canonical_train",
+      "actual": {
+        "iou": 1.0,
+        "tp": 866,
+        "fp": 0,
+        "fn": 0
+      },
+      "canonical_train": {
+        "iou": 1.0,
+        "tp": 866,
+        "fp": 0,
+        "fn": 0
+      },
+      "predicted_cells": 866
+    },
+    {
+      "model": "step3852",
+      "layout": "B_changed_npcs",
+      "actual": {
+        "iou": 0.08072916666666667,
+        "tp": 124,
+        "fp": 742,
+        "fn": 670
+      },
+      "canonical_train": {
+        "iou": 1.0,
+        "tp": 866,
+        "fp": 0,
+        "fn": 0
+      },
+      "predicted_cells": 866
+    }
+  ],
+  "responses": {
+    "original_stage2": {
+      "newly_occupied_cells": 670,
+      "new_cells_predicted_before": 0,
+      "new_cells_predicted_after": 90,
+      "new_cells_switched_on": 90,
+      "vacated_cells": 742,
+      "vacated_cells_predicted_before": 4,
+      "vacated_cells_still_predicted_after": 18,
+      "vacated_cells_clear_after": 724,
+      "vacated_predictions_switched_off": 4,
+      "mask_xor": 265,
+      "probability_mae": 0.009850624017417431
+    },
+    "step3852": {
+      "newly_occupied_cells": 670,
+      "new_cells_predicted_before": 0,
+      "new_cells_predicted_after": 0,
+      "new_cells_switched_on": 0,
+      "vacated_cells": 742,
+      "vacated_cells_predicted_before": 742,
+      "vacated_cells_still_predicted_after": 742,
+      "vacated_cells_clear_after": 0,
+      "vacated_predictions_switched_off": 0,
+      "mask_xor": 0,
+      "probability_mae": 0.00015225120296236128
+    }
+  },
+  "threshold": 0.4
+}

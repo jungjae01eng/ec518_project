@@ -38,7 +38,7 @@ The generic `_compat.py`, old `src` namespace and redundant root wrappers are re
 
 Collection source inventories identify the current implementations. Existing source hashes remain historical audit records, while saved plans, catalogs, reviews, deterministic identities, manifests and recovery state still govern resume admission. Relocation does not rewrite provenance.
 
-Follow the [output conventions](../docs/output_conventions.md) for new runs. Canonical data and recovery logs remain under their original dataset roots, diagnostics use `outputs/diagnostics/`, and routine tests use temporary directories. Run names use Eastern Time, while historical and recovery timestamps remain unchanged.
+Follow the [output conventions](../docs/output_conventions.md) for new runs. Canonical data and recovery logs remain under their original dataset roots, diagnostics use `outputs/archive/runs/diagnostics/`, and routine tests use temporary directories. Run names use Eastern Time, while historical and recovery timestamps remain unchanged.
 
 The [verification report](../docs/verification.md) distinguishes software checks from outstanding accuracy, GPU-continuation and native CARLA reliability work.
 

@@ -13,6 +13,7 @@ The date prefix identifies the collection or subset. The count in the name refer
 | `20261115_multitask_pretrain_25k` | 25,000 / 1,500 / 1,500 | Completed three-task dataset with 1–6 cameras and held-out TEST. |
 | `20261115_multitask_pretrain_10_pilot` | 10 / — / — | Second pilot with 10 synchronized records and 35 rig RGB images. Records 0, 1, 2 and 9 supply evidence for the TRAIN lane review. |
 | `20261121_multitask_pretrain_25k_v2` | 25,000 TRAIN target / 1,500 optional VAL / — | One six-camera record per independently seeded trajectory. The [desktop launcher](../docs/diser_six_collection.md) collects TRAIN. |
+| `multitask_10k_v1` | 10,000 / 100 / — | SCC six-camera training snapshot, kept locally on bu-desktop. Its TRAIN records are the first 10k admitted from the Nov 21 acquisition. The VAL manifest matches the separately kept 100-scene validation subset. [Split fingerprints](../outputs/mucar_v2/scc-job-9120376/provenance.json) |
 | `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | 3,653 / 1,500 / 1,500 | [Frozen three-task release preview](../docs/datasets/ec518_carla_multitask_preview.md). |
 
 The completed vehicle and variable-camera three-task datasets use Town03_Opt for TRAIN and Town05_Opt for VAL. The latter uses Town04_Opt for TEST. Prepared upload views retain their publication names under `huggingface_prepared/`.
@@ -48,7 +49,7 @@ PM prediction inputs are **RGB and calibration only**. Boxes, semantic/depth ann
 
 ## Collect, resume and verify
 
-Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md#iii-collect-the-three-task-dataset) provides the environment, ports and options.
+Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md#collect-and-verify-data) provides the environment, ports and options.
 
 Resume from the original raw dataset root, never a prepared release or download. Existing sample bytes, deterministic identities and recovery counters must remain intact. Status is read-only. Stop collection before verifying. The variable-camera verifier writes reports and returns a nonzero exit for a valid partial dataset. The six-camera verifier can check a partial split against its published trial receipts.
 
@@ -71,7 +72,7 @@ with np.load(path, allow_pickle=False) as sample:
 PYLOAD
 ```
 
-See the [Stage 1/2 commands](../README.md#iv-train-the-perception-model) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
+See the [Stage 1/2 commands](../README.md#train-stage-1-and-stage-2) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
 
 ## Prepare and publish a release
 

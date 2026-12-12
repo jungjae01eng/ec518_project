@@ -1,0 +1,75 @@
+{
+  "status": "stopped_gracefully",
+  "reason": "User paused this run to replace the EC518 training dataset; preserve independent DISeR reproduction",
+  "requested_utc": "2026-11-15T06:35:56.654476+00:00",
+  "durable_optimizer_step": 76000,
+  "completed_epochs": 7,
+  "scheduler_total_steps": 100000,
+  "last_observed_metrics": {
+    "hp_metric": {
+      "step": 0,
+      "value": -1.0
+    },
+    "lr-AdamW": {
+      "step": 70000,
+      "value": 0.0015793219208717346
+    },
+    "train/loss_step": {
+      "step": 76349,
+      "value": 0.01915917359292507
+    },
+    "train/loss/bce_step": {
+      "step": 76349,
+      "value": 0.1744377613067627
+    },
+    "train/loss/focal_step": {
+      "step": 76349,
+      "value": 0.01915917359292507
+    },
+    "epoch": {
+      "step": 76349,
+      "value": 7.0
+    },
+    "train/metrics/iou@0.40": {
+      "step": 69999,
+      "value": 0.0
+    },
+    "train/metrics/iou@0.50": {
+      "step": 69999,
+      "value": 0.0
+    },
+    "val/loss": {
+      "step": 69999,
+      "value": 0.02782266028225422
+    },
+    "val/loss/bce": {
+      "step": 69999,
+      "value": 0.2592410147190094
+    },
+    "val/loss/focal": {
+      "step": 69999,
+      "value": 0.02782266028225422
+    },
+    "val/metrics/iou@0.40": {
+      "step": 69999,
+      "value": 0.0
+    },
+    "val/metrics/iou@0.50": {
+      "step": 69999,
+      "value": 0.0
+    },
+    "train/loss_epoch": {
+      "step": 69999,
+      "value": 0.020617157220840454
+    },
+    "train/loss/bce_epoch": {
+      "step": 69999,
+      "value": 0.1759985238313675
+    },
+    "train/loss/focal_epoch": {
+      "step": 69999,
+      "value": 0.020617157220840454
+    }
+  },
+  "checkpoint_sha256": "ed076da8781b6329f6bfd21af8f73af18e3eccc0e638ca8246ad8c63e834535c"
+}

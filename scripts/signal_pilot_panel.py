@@ -11,8 +11,8 @@ from av_rig_design.data_collection import diser_dataset as native
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / 'outputs/archive/collaboration/20261204_203101_yjpark86.DaFWAC'
-PROBE = ROOT / 'outputs/diagnostics/20261202_town03-signal-crop-probe'
-PROTOCOL = ROOT / 'outputs/diagnostics/20261121_133742_diser-one-frame-validation/expected-production-protocol.json'
+PROBE = ROOT / 'outputs/archive/runs/diagnostics/20261202_town03-signal-crop-probe'
+PROTOCOL = ROOT / 'outputs/archive/runs/diagnostics/20261121_133742_diser-one-frame-validation/expected-production-protocol.json'
 MAP = ROOT / 'assets/carla/0.9.15/CarlaUE4/Content/Carla/Maps/OpenDrive/Town03_Opt.xodr'
 COLORS = ('red', 'yellow', 'green')
 

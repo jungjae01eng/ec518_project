@@ -17,7 +17,7 @@ class OutputPathsTest(unittest.TestCase):
                 patch.object(output_paths, 'datetime') as clock:
             clock.now.side_effect = lambda zone: datetime(2026, 11, 17, 4, 5, 6, tzinfo=timezone.utc).astimezone(zone)
             path = output_paths.default_output('training/stage1', 'vehicle-bev')
-            self.assertEqual(path, Path(directory) / 'outputs/training/stage1/20261116_230506_vehicle-bev')
+            self.assertEqual(path, Path(directory) / 'outputs/archive/runs/training/stage1/20261116_230506_vehicle-bev')
             clock.now.assert_called_once_with(output_paths.RUN_TIMEZONE)
             self.assertFalse(path.parent.exists())
 
@@ -58,7 +58,7 @@ class OutputPathsTest(unittest.TestCase):
             self.assertEqual(first, "20261116_230506_fixed-rigs")
             instant = datetime(2026, 11, 17, 4, 5, 7, tzinfo=timezone.utc)
             self.assertEqual(cfg.run, first)
-            self.assertEqual(cfg.root, str(Path(directory) / 'outputs/evaluation'))
+            self.assertEqual(cfg.root, str(Path(directory) / 'outputs/archive/runs/evaluation'))
             self.assertEqual(list(Path(directory).iterdir()), [])
 
 
@@ -82,7 +82,7 @@ class OutputPathsTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     cfg = yaml.safe_load(result.stdout)
                     category = 'evaluation' if name in ('test', 'viz') else 'diagnostics'
-                    self.assertEqual(Path(cfg['experiment']['save_dir']), PROJECT / 'outputs' / category)
+                    self.assertEqual(Path(cfg['experiment']['save_dir']), PROJECT / 'outputs/archive/runs' / category)
                     self.assertEqual(list(Path(directory).iterdir()), [])
 
 

@@ -1,0 +1,10 @@
+{
+  "epoch": 28,
+  "global_step": 17500,
+  "train_loss": 0.00110320252655074,
+  "val_loss": 0.0012489353748969733,
+  "checkpoint": "outputs/stage1/20261128_004205_vehicle-10k-scratch/checkpoints/epoch-27-step-17500.ckpt",
+  "iou_04": 0.45719890153001175,
+  "iou_05": 0.4363312555654497,
+  "checkpoint_sha256": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+}

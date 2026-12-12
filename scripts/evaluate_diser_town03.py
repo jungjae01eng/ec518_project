@@ -22,12 +22,13 @@ sys.path.insert(0, str(REPO))
 import matplotlib.pyplot as plt
 import torch
 
+from av_rig_design.output_paths import default_output
 from evaluate_diser_val100 import (
-    CHECKPOINTS, RUN, THRESHOLDS, TRAIN, CarlaManifestDataset,
+    CHECKPOINTS, THRESHOLDS, TRAIN, CarlaManifestDataset,
     counts, load_models, native,
 )
 
-OUTPUT = RUN / 'evaluation_unseen_town03'
+OUTPUT = default_output('evaluation', 'frozen4500-town03')
 
 
 def select_records(first, last):
@@ -49,7 +50,10 @@ def select_records(first, last):
     selected = manifest['samples'][first:last + 1]
     if [r['sample_id'] for r in selected] != [f'train-{i:07d}' for i in range(first, last + 1)]:
         raise ValueError('Selected records do not match the requested identities')
-    frozen = dict(manifest, samples=trained_rows, status='collecting')
+    # The 10k release kept the production rows but published a smaller manifest target.
+    # Reconstruct the original TRAIN prefix and require its exact checkpoint digest below.
+    frozen = dict(manifest, target_samples=spec['plan']['splits']['train']['trials'],
+                  samples=trained_rows, status='collecting')
     prefix_digest = hashlib.sha256((json.dumps(frozen, allow_nan=False) + '\n').encode()).hexdigest()
     checkpoint = torch.load(CHECKPOINTS['Stage 1 epoch 40'], map_location='cpu')
     cfg = checkpoint['hyper_parameters']
@@ -68,7 +72,7 @@ def select_records(first, last):
     dataset = CarlaManifestDataset(TRAIN / 'train')
     if dataset.samples[:train_count] != trained_rows or dataset.samples[first:last + 1] != selected:
         raise ValueError('Selected rows changed during manifest loading')
-    evidence = dict(training_manifest_sha256=prefix_digest,
+    evidence = dict(input_dataset=TRAIN.name, training_manifest_sha256=prefix_digest,
                     production_manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                     training_records=len(trained_rows), overlap=overlap,
                     first_scene_seed=selected[0]['scene_seed'], last_scene_seed=selected[-1]['scene_seed'])
@@ -191,6 +195,7 @@ def main():
 
     if OUTPUT.exists():
         raise SystemExit(f'Output already exists: {OUTPUT}')
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     # Publish the results only after the full cohort has passed verification and scoring.
     with TemporaryDirectory(dir=OUTPUT.parent, prefix='.town03-evaluation-') as scratch:
         temporary_output = Path(scratch) / 'results'

@@ -1,0 +1,5 @@
+job,task,outcome,source_log
+9031295,count_eligible,"744 eligible TRAIN, 0 eligible native VAL",ec518_signal_counts.o9031295
+9052088,validation_pool,1147 eligible after excluding training seeds and IDs from 25k,ec518_signal_pool.o9052088
+9052350,pre_finetune_eval,3 checkpoint scores saved,ec518_signal_eval.o9052350
+9062482,finetune,5 epochs; selected epoch 4; reloaded checkpoint produced valid logits,ec518_signal_ft.o9062482

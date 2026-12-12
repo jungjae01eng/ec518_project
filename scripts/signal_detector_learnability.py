@@ -18,7 +18,7 @@ from signal_detection_metrics import score_scene, summarize
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FITTING_PANEL = ROOT / 'outputs/diagnostics/20261206_052838_signal-learnability'
+FITTING_PANEL = ROOT / 'outputs/archive/runs/diagnostics/20261206_052838_signal-learnability'
 FITTING_PANEL_SHA256 = 'dcb4071a779491459286d50cc0ef4ae6713633ddd898392fb89f89e1ef1a32c5'
 DEVELOPMENT_PANEL_SHA256 = '9416837dc0cd337a30eee63b27fc64bfef75e88ea11441af9b83ba6fa575b74e'
 

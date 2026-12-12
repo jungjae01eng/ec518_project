@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-06",
+  "earlier_attempt": {
+    "run": "20261206_000625_v2-vehicle-lane-smoke",
+    "status": "checkpoint present without smoke success receipt",
+    "checkpoint_sha256": "6316eaf38964a94e9daae86aa5126082384d169a4c3f7849ba8b43cd6c7f50c5"
+  },
+  "one_update_verified": {
+    "run": "20261206_000714_v2-vehicle-lane-smoke",
+    "saved_receipt_sha256": "5f2e7b0263944c809f8455dd1480bab1fbcab722cbb43e4cbe8a14f78df8957e",
+    "checkpoint_sha256": "9aa29bba302da95450a899cab8da83282e0405426b1b8cc959e8f967abfad93f",
+    "receipt": {
+      "initial_vehicle_max_abs_diff": 0.0,
+      "batch_shape": [
+        1,
+        6,
+        3,
+        224,
+        400
+      ],
+      "gradient_norm": {
+        "vehicle": 0.0073775420896708965,
+        "lane": 28.66878890991211,
+        "shared_encoder": 0.003451107768341899
+      },
+      "lane_valid_cells": 8830,
+      "valid_lane_markings": 2154,
+      "loss": {
+        "focal": 0.013793577440083027,
+        "lane": 1.5458348989486694
+      },
+      "invalid_cell_loss_delta": 0.0,
+      "weight_max_abs_delta": {
+        "vehicle": 0.0004000067710876465,
+        "lane": 0.0004000000189989805,
+        "shared_encoder": 0.0004000663757324219
+      },
+      "global_step": 1,
+      "checkpoint": "checkpoints/last.ckpt",
+      "source_identity": {
+        "kind": "carla_manifest_sha256",
+        "manifests": {
+          "train": "6434644234b25a85b73db0f9414695e36911313445d2ea5d8496aca008e09d4d",
+          "val": "a78306dcac5dd929dbc17a43a77aa655aadc874bde6073310965318399b8efa1"
+        },
+        "initialization_checkpoint_sha256": "0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16"
+      },
+      "train_sample": {
+        "sample_id": "train-0000016",
+        "sha256": "fccb35968d9d5a1dc3a07a0f4e65ed031163d435745b84f8ef0e59927354e0cd",
+        "signal_eligible": false
+      },
+      "checkpoint_reload": {
+        "bev_max_abs_diff": 0.0,
+        "lane_max_abs_diff": 0.0
+      },
+      "signal_stage_transfer": {
+        "bev_max_abs_diff": 0.0,
+        "lane_max_abs_diff": 0.0
+      }
+    }
+  },
+  "source_tarball_cpu_fixture": {
+    "status": "passed",
+    "source_tarball_sha256": "faf52d89fabf9935b3a267461708c8803a13bf1bce792a165b6f7a59be68dea3",
+    "saved_receipt_sha256": "7bc57e154d2371e2b5574acf5310a4908cc6d86444af45cb2d2e494b7536409d",
+    "global_step": 2,
+    "train_fixture_scenes": 2,
+    "val_fixture_scenes": 2,
+    "device": "cpu"
+  }
+}

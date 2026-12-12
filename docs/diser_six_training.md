@@ -27,7 +27,7 @@ qsub -P rlvn -v EC518_REPO,EC518_PYTHON,EC518_DATA_ROOT,EC518_NUSCENES_CHECKPOIN
   av_rig_design/perception/scc_diser_smoke.sh
 ```
 
-Use a new receipt path for each CPU check. The SCC job requests one 80 GB A100 and eight CPU slots, verifies every pilot file, then runs a single supervised Stage 1 optimizer update. The node needs access to the selected Python environment, cached EfficientNet-B4 constructor weights, donor file and dataset. Check the job’s `inputs.json` and `stage1.json` under `outputs/diagnostics/`.
+Use a new receipt path for each CPU check. The SCC job requests one 80 GB A100 and eight CPU slots, verifies every pilot file, then runs a single supervised Stage 1 optimizer update. The node needs access to the selected Python environment, cached EfficientNet-B4 constructor weights, donor file and dataset. Check the job’s `inputs.json` and `stage1.json` under `outputs/archive/runs/diagnostics/`.
 
 The job uses the ordinary shuffled TRAIN loader and standard BatchNorm. With the pilot counts its OneCycle horizon is 120 updates. The smoke exits after the first step and records the pre-clipping gradient norm, learning rates, output shape and peak GPU memory.
 

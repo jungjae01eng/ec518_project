@@ -1,0 +1,426 @@
+{
+  "A_exact": {
+    "recall": [
+      0.7166666666666667,
+      0.7833333333333333,
+      0.65
+    ],
+    "balanced_accuracy": 0.7166666666666667,
+    "support": [
+      60,
+      60,
+      60
+    ],
+    "confusion_RYG_abstain": [
+      [
+        43,
+        4,
+        13,
+        0
+      ],
+      [
+        5,
+        47,
+        8,
+        0
+      ],
+      [
+        14,
+        7,
+        39,
+        0
+      ]
+    ],
+    "center_coverage": {
+      "selected": {
+        "geometric_counts": [
+          60,
+          60,
+          60
+        ],
+        "accepted_counts": [
+          60,
+          60,
+          60
+        ],
+        "geometric_fraction": 1.0,
+        "accepted_fraction": 1.0,
+        "geometric_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "accepted_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "any": {
+        "geometric_counts": [
+          60,
+          60,
+          60
+        ],
+        "accepted_counts": [
+          60,
+          60,
+          60
+        ],
+        "geometric_fraction": 1.0,
+        "accepted_fraction": 1.0,
+        "geometric_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "accepted_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "absence_false_positives": null
+  },
+  "B_center": {
+    "recall": [
+      0.6333333333333333,
+      0.6,
+      0.6833333333333333
+    ],
+    "balanced_accuracy": 0.638888888888889,
+    "support": [
+      60,
+      60,
+      60
+    ],
+    "confusion_RYG_abstain": [
+      [
+        38,
+        11,
+        11,
+        0
+      ],
+      [
+        15,
+        36,
+        9,
+        0
+      ],
+      [
+        10,
+        9,
+        41,
+        0
+      ]
+    ],
+    "center_coverage": {
+      "selected": {
+        "geometric_counts": [
+          60,
+          60,
+          60
+        ],
+        "accepted_counts": [
+          60,
+          60,
+          60
+        ],
+        "geometric_fraction": 1.0,
+        "accepted_fraction": 1.0,
+        "geometric_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "accepted_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "any": {
+        "geometric_counts": [
+          60,
+          60,
+          60
+        ],
+        "accepted_counts": [
+          60,
+          60,
+          60
+        ],
+        "geometric_fraction": 1.0,
+        "accepted_fraction": 1.0,
+        "geometric_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "accepted_by_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "absence_false_positives": null
+  },
+  "C_grid": {
+    "recall": [
+      0.3333333333333333,
+      0.2833333333333333,
+      0.48333333333333334
+    ],
+    "balanced_accuracy": 0.3666666666666667,
+    "support": [
+      60,
+      60,
+      60
+    ],
+    "confusion_RYG_abstain": [
+      [
+        20,
+        13,
+        27,
+        0
+      ],
+      [
+        12,
+        17,
+        31,
+        0
+      ],
+      [
+        18,
+        13,
+        29,
+        0
+      ]
+    ],
+    "center_coverage": {
+      "selected": {
+        "geometric_counts": [
+          23,
+          23,
+          19
+        ],
+        "accepted_counts": [
+          23,
+          23,
+          19
+        ],
+        "geometric_fraction": 0.3611111111111111,
+        "accepted_fraction": 0.3611111111111111,
+        "geometric_by_color": [
+          0.38333333333333336,
+          0.38333333333333336,
+          0.31666666666666665
+        ],
+        "accepted_by_color": [
+          0.38333333333333336,
+          0.38333333333333336,
+          0.31666666666666665
+        ]
+      },
+      "any": {
+        "geometric_counts": [
+          23,
+          23,
+          19
+        ],
+        "accepted_counts": [
+          23,
+          23,
+          19
+        ],
+        "geometric_fraction": 0.3611111111111111,
+        "accepted_fraction": 0.3611111111111111,
+        "geometric_by_color": [
+          0.38333333333333336,
+          0.38333333333333336,
+          0.31666666666666665
+        ],
+        "accepted_by_color": [
+          0.38333333333333336,
+          0.38333333333333336,
+          0.31666666666666665
+        ]
+      }
+    },
+    "absence_false_positives": null
+  },
+  "D_forced": {
+    "recall": [
+      0.38333333333333336,
+      0.2833333333333333,
+      0.38333333333333336
+    ],
+    "balanced_accuracy": 0.35000000000000003,
+    "support": [
+      60,
+      60,
+      60
+    ],
+    "confusion_RYG_abstain": [
+      [
+        23,
+        13,
+        24,
+        0
+      ],
+      [
+        17,
+        17,
+        26,
+        0
+      ],
+      [
+        20,
+        17,
+        23,
+        0
+      ]
+    ],
+    "center_coverage": {
+      "selected": {
+        "geometric_counts": [
+          0,
+          1,
+          0
+        ],
+        "accepted_counts": [
+          0,
+          1,
+          0
+        ],
+        "geometric_fraction": 0.005555555555555556,
+        "accepted_fraction": 0.005555555555555556,
+        "geometric_by_color": [
+          0.0,
+          0.016666666666666666,
+          0.0
+        ],
+        "accepted_by_color": [
+          0.0,
+          0.016666666666666666,
+          0.0
+        ]
+      },
+      "any": {
+        "geometric_counts": [
+          0,
+          8,
+          0
+        ],
+        "accepted_counts": [
+          0,
+          8,
+          0
+        ],
+        "geometric_fraction": 0.044444444444444446,
+        "accepted_fraction": 0.044444444444444446,
+        "geometric_by_color": [
+          0.0,
+          0.13333333333333333,
+          0.0
+        ],
+        "accepted_by_color": [
+          0.0,
+          0.13333333333333333,
+          0.0
+        ]
+      }
+    },
+    "absence_false_positives": null
+  },
+  "D_abstain": {
+    "recall": [
+      0.11666666666666667,
+      0.05,
+      0.08333333333333333
+    ],
+    "balanced_accuracy": 0.08333333333333333,
+    "support": [
+      60,
+      60,
+      60
+    ],
+    "confusion_RYG_abstain": [
+      [
+        7,
+        6,
+        11,
+        36
+      ],
+      [
+        1,
+        3,
+        6,
+        50
+      ],
+      [
+        7,
+        2,
+        5,
+        46
+      ]
+    ],
+    "center_coverage": {
+      "selected": {
+        "geometric_counts": [
+          0,
+          1,
+          0
+        ],
+        "accepted_counts": [
+          0,
+          1,
+          0
+        ],
+        "geometric_fraction": 0.005555555555555556,
+        "accepted_fraction": 0.005555555555555556,
+        "geometric_by_color": [
+          0.0,
+          0.016666666666666666,
+          0.0
+        ],
+        "accepted_by_color": [
+          0.0,
+          0.016666666666666666,
+          0.0
+        ]
+      },
+      "any": {
+        "geometric_counts": [
+          0,
+          8,
+          0
+        ],
+        "accepted_counts": [
+          0,
+          1,
+          0
+        ],
+        "geometric_fraction": 0.044444444444444446,
+        "accepted_fraction": 0.005555555555555556,
+        "geometric_by_color": [
+          0.0,
+          0.13333333333333333,
+          0.0
+        ],
+        "accepted_by_color": [
+          0.0,
+          0.016666666666666666,
+          0.0
+        ]
+      }
+    },
+    "absence_false_positives": {
+      "count": 3,
+      "total": 20,
+      "rate": 0.15
+    }
+  }
+}

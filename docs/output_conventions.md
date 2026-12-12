@@ -5,18 +5,22 @@ Use one run directory for related configuration, metrics, logs, figures and chec
 | Location | Contents |
 | --- | --- |
 | `datasets/<dataset>/` | Canonical samples, split manifests, reviews, provenance and collection recovery state |
-| `outputs/training/stage1/<run>/` | Vehicle-BEV training |
-| `outputs/training/stage2/<run>/` | Three-task training |
-| `outputs/training/vehicle/<run>/` | Inherited generic CVT training |
-| `outputs/camera_design/experiment_a/<run>/` | Single-camera design runs |
-| `outputs/camera_design/experiment_b/<run>/` | Multi-camera design runs |
-| `outputs/evaluation/<run>/` | Explicit evaluation and figure runs |
-| `outputs/diagnostics/<run>/` | Bounded pilots, inspections and requested debugging |
-| `outputs/archive/<category>/` | Selected historical evidence, moved only with approval |
+| `outputs/archive/runs/training/stage1/<run>/` | Vehicle-BEV training |
+| `outputs/archive/runs/training/stage2/<run>/` | Three-task training |
+| `outputs/archive/runs/training/vehicle/<run>/` | Inherited generic CVT training |
+| `outputs/archive/runs/camera_design/experiment_a/<run>/` | Single-camera design runs |
+| `outputs/archive/runs/camera_design/experiment_b/<run>/` | Multi-camera design runs |
+| `outputs/archive/runs/evaluation/<run>/` | Explicit evaluation and figure runs |
+| `outputs/archive/runs/diagnostics/<run>/` | Bounded pilots, inspections and requested debugging |
+| `outputs/archive/runs/frozen4500/` | Original frozen4500 run, model and same-town evaluation |
+| `outputs/archive/scc/scc-job-<id>/` | Original workstation mirrors of SCC jobs 9120376 and 9143720 |
+| `outputs/archive/deployments/` | Original long-bank SCC source and staged inputs |
 
-Archive categories include `training`, `camera_design`, `integration`, `diagnostics` and `reviews`. Existing `checkpoints` and `provenance` archives remain where they are. Archiving is a deliberate retention decision, not the default destination of a new run.
+The console tools use `outputs/archive/runs/` for newly generated local runs. Existing provenance, checkpoints and collaborator handoffs have their own archive directories. Dataset snapshots and collection recovery state live in `datasets/`.
 
 ## Select a destination
+
+For a report or GitHub submission, use the [experiment results index](../outputs/README.md). Results are grouped by research phase. Give an SCC result the directory name `scc-job-<id>/` within its phase and include its metrics, checkpoint identity and evaluation conditions. Retain large transfer payloads, complete checkpoints and logs under `outputs/archive/` on the workstation. The phase folders contain compact evidence for readers. Saved SCC settings and receipts retain their execution-time paths. See the [results index](../outputs/INDEX.md) for current evidence locations.
 
 - **Collection:** `python -m av_rig_design.data_collection.workflow --new` defaults to this checkout's `datasets/ec518_multitask/`. `--output /absolute/dataset` overrides it. For resume/status/verification of an existing collection, select its original root explicitly. Never use a publication view as a resume root.
 - **Stage 1/2:** defaults are the stage directories above. `EC518_TRAIN_OUT` and `EC518_STAGE2_OUT`, or `experiment.save_dir=/absolute/base`, override the base. `experiment.uuid=<run>` overrides the leaf. Hydra logs/configuration, TensorBoard events and checkpoints share that leaf; offline W&B also stays below it. Checkpoint output must remain inside the run.
@@ -34,7 +38,7 @@ print(default_output('camera_design/experiment_b', 'joint-search'))
 PY
 ```
 
-Default paths are anchored to the checkout, independent of the launch directory. Use absolute custom paths for reproducible commands, especially dataset, initializer, resume-checkpoint and attestation inputs. The repeated hour when daylight saving time ends can produce the same timestamp twice. Existing collision checks refuse reuse; choose another explicit run ID if needed. Same-second collisions are handled in the same way. Existing directories and historical timestamps are never renamed or converted.
+Default paths are anchored to the checkout, independent of the launch directory. Use absolute custom paths for reproducible commands, especially dataset, initializer, resume-checkpoint and attestation inputs. The repeated hour when daylight saving time ends can produce the same timestamp twice. Existing collision checks refuse reuse; choose another explicit run ID if needed. Same-second collisions are handled in the same way. Historical receipts retain their original run identifiers, paths and timestamps.
 
 ## Run contents and continuation
 

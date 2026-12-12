@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-06",
+  "status": "completed saved-input audit",
+  "cohorts": {
+    "panel": {
+      "counts": {
+        "scenes": 200,
+        "eligible": 180,
+        "class7_pixels": 84692,
+        "class7_views": 717,
+        "class7_scenes": 192,
+        "components": 4586,
+        "verified_head_view_rectangles": 817
+      },
+      "state_counts": {
+        "0": 60,
+        "1": 60,
+        "2": 60,
+        "-1": 20
+      },
+      "association_status": {
+        "unique": 180,
+        "absent": 20
+      }
+    },
+    "staged_all": {
+      "counts": {
+        "scenes": 308,
+        "eligible": 180,
+        "class7_pixels": 105266,
+        "class7_views": 1017,
+        "class7_scenes": 286,
+        "components": 6481,
+        "verified_head_view_rectangles": 817
+      },
+      "state_counts": {
+        "2": 60,
+        "-1": 128,
+        "0": 60,
+        "1": 60
+      },
+      "association_status": {
+        "unique": 180,
+        "unresolved": 92,
+        "absent": 36
+      }
+    },
+    "val100": {
+      "counts": {
+        "scenes": 100,
+        "eligible": 0,
+        "class7_pixels": 71618,
+        "class7_views": 349,
+        "class7_scenes": 96,
+        "components": 3857,
+        "verified_head_view_rectangles": 0
+      },
+      "state_counts": {
+        "-1": 100
+      },
+      "association_status": {
+        "absent": 35,
+        "unresolved": 65
+      }
+    }
+  },
+  "cohort_relationship": "The 308 staged TRAIN scenes include the entire 200-scene development panel.",
+  "scope": "The 100 Town05 VAL scenes provide generic semantic light labels. Zero eligible governing signals prevent scoring governing-color accuracy on this cohort.",
+  "supervision_receipt_sha256": "4b672c7e3921f2607fddf606337f37dfd07041dc2a9c2e8c6ef48743187710a6",
+  "forced_localization": {
+    "input_sha256": {
+      "panel.json": "9416837dc0cd337a30eee63b27fc64bfef75e88ea11441af9b83ba6fa575b74e",
+      "predictions.json": "fc203206215798adfb4cde3b48c6a2ac01c446b2c697748b9c402808b344fdc4"
+    },
+    "verified_payloads": 200,
+    "rgb_and_annotation_views": 1200,
+    "traffic_light_tag": 7,
+    "traffic_light_pixels": 84692,
+    "views_with_traffic_light_pixels": 717,
+    "selected_predictions": "L_forced",
+    "depth_tolerance_m": 0.1,
+    "near_distance_px": 2,
+    "near_definition": "Euclidean distance to nearest integer pixel of any verified half-open box in selected camera",
+    "positive": {
+      "non_light_or_background": 144,
+      "non_governing_head": 2,
+      "near_governing_rectangle": 2,
+      "inside_verified_governing_rectangle": 28,
+      "ambiguous": 4
+    },
+    "absent": {
+      "non_light_or_background": 20
+    },
+    "abstain_arm_absence_fp": 4,
+    "positive_hit_and_correct": 24,
+    "failed_crop_no_tag7": 146,
+    "failed_center_tag7": 2,
+    "failed_center_semantics": {
+      "Buildings": 57,
+      "Motorcycle": 1,
+      "RailTrack": 17,
+      "Poles": 31,
+      "TrafficLight": 2,
+      "Dynamic": 6,
+      "Sky": 5,
+      "Car": 14,
+      "Truck": 1,
+      "Vegetation": 10,
+      "Bridge": 1,
+      "Walls": 2,
+      "Sidewalks": 2,
+      "Static": 2,
+      "Roads": 1
+    }
+  },
+  "forced_localization_receipt_sha256": "29145a359437d05a4160cb5920ff7de5dff9e261daf4337fcd586ba3007df233"
+}

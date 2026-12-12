@@ -18,11 +18,11 @@ def run_id(description):
 
 
 def output_root(category):
-    """Keep default categories beneath this checkout, independent of the caller's CWD."""
+    """Keep raw runs in this checkout’s local archive, independent of the caller's CWD."""
     category = Path(category)
     if category.is_absolute() or not category.parts or '..' in category.parts:
-        raise ValueError('Output category must be a relative path beneath outputs')
-    return PROJECT / 'outputs' / category
+        raise ValueError('Output category must be a relative path beneath outputs/archive/runs')
+    return PROJECT / 'outputs' / 'archive' / 'runs' / category
 
 
 def default_output(category, description):

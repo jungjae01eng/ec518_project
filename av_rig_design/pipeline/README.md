@@ -123,8 +123,8 @@ export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 export TORCH_HOME="$PWD/.cache/torch"
 PY="$PWD/.venv/bin/python"
 PROFILE=av_rig_design/configs/vehicle_bank_smoke18.yaml
-DONOR="$PWD/outputs/diagnostics/20261205_011201_tesu-ppo-vehicle-lane/assets/checkpoints/stage1.ckpt"
-BASE="$PWD/outputs/camera_design/vehicle_bank_$(TZ=America/New_York date +%Y%m%d_%H%M%S)"
+DONOR="$PWD/outputs/archive/runs/diagnostics/20261205_011201_tesu-ppo-vehicle-lane/assets/checkpoints/stage1.ckpt"
+BASE="$PWD/outputs/archive/runs/camera_design/vehicle_bank_$(TZ=America/New_York date +%Y%m%d_%H%M%S)"
 printf 'Output: %s\n' "$BASE"
 printf '%s  %s\n' 6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676 "$DONOR" | sha256sum -c -
 "$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE"
@@ -192,39 +192,40 @@ Completion requires 18 decisions, ten PPO optimization epochs / 30 action-head o
 
 The manually completed `vehicle_bank_20261207_084145/smoke18` run stopped at decision 18 with 78 of 108 PM OneCycle updates used. The bounded continuation retains the saved scheduler and PPO settings. At update 108 it switches the PM to evaluation mode, disables parameter gradients, checks every parameter and buffer hash during later scoring, and continues PPO to decision 36. This is an explicit PM freeze after the original schedule, not an extended or restarted LR cycle. No new scene bank or frozen baseline is collected.
 
-From the repository root, set the same Python environment used above. **Prepare settings and verify restoration without CARLA RPC:**
+For a new smoke experiment, keep `BASE` set to the fresh bank directory from the preceding steps. Its `settings.json` must identify a completed 18-decision predecessor by its actual path. Historical settings embed their original absolute paths. To read those with the original software use the archived replay layout documented in the [output index](../../outputs/README.md).
+
+**Prepare and check the fresh continuation without CARLA RPC.**
 
 ```bash
-BASE="$PWD/outputs/camera_design/vehicle_bank_20261207_084145"
+: "${BASE:?Set BASE to the fresh bank run that completed its first rollout}"
 PROFILE=av_rig_design/configs/vehicle_bank_smoke18.yaml
 PY="$PWD/.venv/bin/python"
+NEXT="$BASE/$(TZ=America/New_York date +%Y%m%d_%H%M%S)_continue36"
 
 "$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
-  --prepare-continuation "$BASE/continue36-settings.json" \
-  --original-settings "$BASE/settings.json" --output "$BASE/continue36"
+  --prepare-continuation "$NEXT-settings.json" \
+  --original-settings "$BASE/settings.json" --output "$NEXT"
 "$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
-  --run-settings "$BASE/continue36-settings.json"
-"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
-  --run-settings "$BASE/continue36-settings.json" --verify-restore
+  --run-settings "$NEXT-settings.json" --verify-restore
 ```
 
-The prepared settings file is fresh and points to `smoke18/checkpoint-00000018/`. Offline verification checks both checkpoint hashes and restores the policy, PM, optimizer, scheduler and RNG state in a disposable CPU process. It should report 18 policy timesteps, 30 PPO action-head optimizer steps, 78 PM updates and scheduler epoch 78/108.
-For the recorded `vehicle_bank_20261207_084145` run, `continue36-settings.json` has already been prepared; skip the `--prepare-continuation` command when using that directory.
+Offline verification checks the checkpoint hashes and restores the policy, PM, optimizers, scheduler and RNG state on CPU. On the historical step-18 checkpoint the counts were 18 policy timesteps, 30 PPO action-head optimizer steps and 78 PM updates on the 108-step schedule.
 
-**Launch manually** against the same exclusively allocated CARLA server after reviewing the restore receipt:
+**Manual launch** uses the new settings and an exclusively allocated CARLA server.
 
 ```bash
 nice -n 10 "$PY" -B -u -m av_rig_design.pipeline.experiment "$PROFILE" \
-  --run-settings "$BASE/continue36-settings.json" --execute
+  --run-settings "$NEXT-settings.json" --execute
 ```
 
-The command stops at decision 36 and writes only to `continue36/`. Existing `smoke18/` and `bank/` remain intact. `continue36/progress.jsonl` flushes each global decision (19–36) with camera count, action, reward, cumulative PM updates, and frozen status. `continue36/summary.json` compares the two rollouts' counts, gate actions, vehicle IoUs, rewards, KL, clip fraction and entropy; reports the PM freeze decision and per-layout update counts; checks fixed-six TRAIN/design-validation IoU and prediction-mask variation across layouts; and verifies the new paired checkpoint. Placement-gate action probabilities are unavailable from the saved transition interface; the normalized gate action is recorded.
+The continuation stops at decision 36. Its `progress.jsonl` records each action, camera count, reward, cumulative PM updates and freeze status. Its `summary.json` records both rollouts, optimizer metrics, fixed-six TRAIN/design-validation IoU and final checkpoint verification. The ledger contains normalized gate actions. Placement probabilities were unavailable in the saved interface.
 
-The first manual continuation wrote progress for decisions 19–26 and then encountered a CARLA RPC timeout before completing the rollout. Keep its `INCOMPLETE` output as evidence. The separately prepared `continue36-retry1-settings.json` starts from the unchanged decision-18 checkpoint and writes to a fresh `continue36-retry1/` directory. Verify exclusive simulator health before launching that retry; the interrupted rollout has no resumable decision-26 checkpoint.
+The first manual continuation wrote progress for decisions 19–26 and then encountered a CARLA RPC timeout before completing the rollout. Keep its `INCOMPLETE` output as evidence. The separately prepared `continue36-retry1-settings.json` starts from the unchanged decision-18 checkpoint and writes to a fresh `continue36-retry1/` directory. The interrupted rollout produced no decision-26 checkpoint.
 
 The subsequent manually launched `continue36-retry1/` run **completed** decisions 19–36. It performed 30 additional PM updates (five per TRAIN layout), reached the original 108-update horizon at decision 23, and made no further PM updates from decision 24. It finished three episodes with two, three, and two cameras and saved a hash-verified paired checkpoint at decision 36. Fixed-six design-validation vehicle IoU at threshold 0.4 changed from 13.8586% before the continuation to 13.7813% afterward. This is a bounded camera-behavior diagnostic, not final TEST evaluation or a qualified camera-design result.
 
 ```bash
-tail -n 1 "$BASE/continue36/progress.jsonl" | python3 -m json.tool
-test ! -e "$BASE/continue36/INCOMPLETE" && python3 -m json.tool "$BASE/continue36/summary.json"
+RECORDED=outputs/archive/runs/camera_design/vehicle_bank_20261207_084145/continue36-retry1
+tail -n 1 "$RECORDED/progress.jsonl" | python3 -m json.tool
+test ! -e "$RECORDED/INCOMPLETE" && python3 -m json.tool "$RECORDED/summary.json"
 ```

@@ -185,7 +185,7 @@ class VehicleBaselineOutputTest(unittest.TestCase):
                     choose.assert_called_once_with('camera_design/' + experiment, 'vehicle-baseline')
                     policy = Path(result.model.save.call_args.args[0])
                     run = policy.parent
-                    self.assertEqual(run.parent, self.root / 'checkout/outputs/camera_design' / experiment)
+                    self.assertEqual(run.parent, self.root / 'checkout/outputs/archive/runs/camera_design' / experiment)
                     self.assertRegex(run.name, r'^\d{8}_\d{6}_vehicle-baseline$')
                     self.assertEqual(policy.name, 'policy.zip')
                     self.assertTrue(policy.is_file())
@@ -298,7 +298,7 @@ class VehicleVisualizationOutputTest(unittest.TestCase):
             self.model.viz(self.batch, self.truth, self.prediction, 2)
         choose.assert_called_once_with('diagnostics', 'vehicle-predictions')
         figures = self.model.visualization_dir
-        self.assertEqual(figures.parent.parent, self.root / 'outputs/diagnostics')
+        self.assertEqual(figures.parent.parent, self.root / 'outputs/archive/runs/diagnostics')
         self.assertRegex(figures.parent.name, r'^\d{8}_\d{6}_vehicle-predictions$')
         self.assertEqual(len(list(figures.glob('*.jpg'))), 2)
         self.assertEqual(Path.cwd(), previous)

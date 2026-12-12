@@ -7,16 +7,19 @@ import torch
 
 import av_rig_design
 from av_rig_design.data_collection import diser_dataset as native
+from av_rig_design.output_paths import default_output
 from cross_view_transformer.common import load_backbone
 from cross_view_transformer.data.carla_dataset import CarlaManifestDataset
 from cross_view_transformer.model.native_checkpoint import validate_native_checkpoint
 
 
-REPO = Path('/home/jungjae/project/ec518_project')
-RUN = REPO / 'outputs/20261121_multitask_pretrain_25k_v2_frozen4500_stage1'
+REPO = Path(__file__).resolve().parents[1]
+RUN = REPO / 'outputs/archive/runs/frozen4500'
 TRAIN = REPO / 'datasets/20261121_multitask_pretrain_25k_v2'
+if not (TRAIN / 'train/manifest.json').is_file():
+    TRAIN = REPO / 'datasets/multitask_10k_v1'
 VAL = REPO / 'datasets/20261121_multitask_pretrain_25k_v2_val100'
-OUTPUT = RUN / 'validation'
+OUTPUT = default_output('evaluation', 'frozen4500-val100')
 CHECKPOINTS = {
     'nuScenes pretrained': REPO / 'assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt',
     'Stage 1 epoch 40': RUN / 'checkpoints/last.ckpt',
@@ -118,7 +121,7 @@ def main(output):
     if output.exists():
         raise FileExistsError(f'Existing evaluation directory: {output}')
     models, tensor_counts = load_models()
-    output.mkdir(exist_ok=False)
+    output.mkdir(parents=True, exist_ok=False)
     scenes = []
     with torch.inference_mode():
         for position, row in enumerate(dataset.samples):

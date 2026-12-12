@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-07",
+  "archive_root": "outputs/archive/deployments",
+  "deployments": {
+    "vehicle_bank_long5004": {
+      "manifest_sha256": "ea396d02951c667d27f89dd23719314a0709202b5f8c45ce41040ee95c09b028",
+      "files_verified": 276
+    },
+    "vehicle_bank_long5004_replayfix1": {
+      "manifest_sha256": "7c25607deb6d6befdeb289ac01da7bb7dadfb095644e254f4049ad065ab2f9be",
+      "files_verified": 277
+    }
+  },
+  "changed_at_shared_path": [
+    "av_rig_design/pipeline/experiment.py"
+  ],
+  "added_files": [
+    "av_rig_design/simulation/vehicle_bank_replay.py"
+  ],
+  "dropped_files": [],
+  "shared_assets": {
+    "manifest_sha256": "f2eb50e20b0e83c02548a8e468dcbc90a92ed6966ce937ee6b5d952bf7786251",
+    "files_verified": 2,
+    "file_sha256": {
+      "stage1.ckpt": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676",
+      "efficientnet-b4-6ed6700e.pth": "6ed6700e361e3878dc53f285f3df4abf9f39f6da23545cac065b7dc9467a8959"
+    }
+  },
+  "jobs": [
+    {
+      "job": 9141097,
+      "source": "vehicle_bank_long5004",
+      "status": "failed",
+      "stage": "TRAIN ego spawn during the PPO preflight",
+      "scheduler_exit_status": 1,
+      "rendered_rgb_probes": 2,
+      "step18_receipt_present": false,
+      "exact_scene_and_decision": "not established by the operator log excerpts",
+      "evidence": "Operator supplied job.log, ppo.log, accounting and missing pass receipt."
+    },
+    {
+      "job": 9143458,
+      "source": "vehicle_bank_long5004_replayfix1",
+      "status": "passed",
+      "checkpoint_steps": [
+        18,
+        36
+      ],
+      "cumulative_pm_updates": [
+        90,
+        174
+      ],
+      "rendered_rgb_probes": 2,
+      "evidence": {
+        "step18-passed.json": "6c857b47acd421965deb8352fdf945433ffddf864f87f0a79d24bc99a230a950",
+        "preflight-passed.json": "baf50ea44f0e34cc8e891e4088bfcf3e2415334f9ca449ccad8ea95bd0143d2c",
+        "job.log": "0bcef58c7f2607216e442830ff62155a13cc7a515ef8d5bde2ec7d3dd79c26c4"
+      }
+    },
+    {
+      "job": 9143720,
+      "source": "vehicle_bank_long5004_replayfix1",
+      "status": "completed",
+      "resume_timestep": 36,
+      "final_timestep": 5004,
+      "source_commit": "357b944212c87bc64db3414c4f7eb1f21f49b30f",
+      "evidence": {
+        "job-9143720/job.log": "21e4f9c6cf8aabca7dbd576c09e0f33add985eb00aacccd5a75715244ae9a332",
+        "full5004-replayfix1/summary.json": "4234a4e1d721812cf1e998b9def20e09401077ee1fe47085ee61c3998fd06986"
+      }
+    }
+  ]
+}

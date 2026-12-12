@@ -181,7 +181,7 @@ def run(args):
                         ('provenance', dict(reference=str(args.reference.resolve()), sha256=REFERENCE,
                                             checkpoints=checkpoints, seed=detector.SEED, folds=len(folds),
                                             source_sha256=source_sha256,
-                                            coverage_baseline='outputs/diagnostics/20261206_005829_signal-detection-first',
+                                            coverage_baseline='outputs/archive/runs/diagnostics/20261206_005829_signal-detection-first',
                                             coverage_baseline_metrics_sha256='964d3a3d00594b1fc233420985e68826ac4e01c04a908f05c5969377188c1591',
                                             fit_receipts=fit_receipts,
                                             negative_sampling=('half random, half mined once after epoch 3'

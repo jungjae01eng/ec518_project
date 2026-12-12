@@ -2,7 +2,7 @@
 
 EC518 extends [DISeR](https://github.com/tzofi/diser) to study how camera configurations affect vehicle bird’s-eye-view segmentation, lane-marking segmentation, and recognition of the governing traffic signal. A PPO Camera Designer selects camera rigs in CARLA, while a shared Perception Model built on [CVT](https://github.com/bradyz/cross_view_transformers) predicts these tasks from RGB images and camera calibration.
 
-The implemented stages are **Stage 1 vehicle-only CVT pretraining**, followed by **Stage 2 supervised vehicle, lane, and signal training**. The six functional packages remain under `av_rig_design/`; see the [source guide](av_rig_design/README.md) and [project proposal](docs/papers/project_proposal.pdf).
+V1 used **Stage 1 vehicle-only CVT training**, with separate nuScenes-initialized frozen4500 and scratch 10k runs, followed on the 10k path by **Stage 2 supervised vehicle, lane, and signal training**. V2 evaluated joint vehicle/lane Stage 1 in SCC job 9120376. Its [checkpoint configuration and validation history](outputs/mucar_v2/scc-job-9120376/README.md) document the executed experiment. The [experiment index](outputs/README.md) follows the project in order and links the metrics, figures, failed attempts and SCC job records. See the [source guide](av_rig_design/README.md) and [project proposal](docs/papers/project_proposal.pdf) for the implementation and research objectives.
 
 Commands below distinguish **Inspect**, **Launch**, and **Verify**. Saved results are labeled separately. Unless stated otherwise, work from the repository root with the environment activated. Replace `/absolute/path/...` examples with provisioned inputs.
 
@@ -40,7 +40,7 @@ python -B -c "import carla, cv2, gym, torch, torchvision, pytorch_lightning, tor
 | Dataset payloads, manifests and original provenance | Explicit dataset root | Training and offline evaluation |
 | Compatible Stage 1/2 checkpoint pair and canonical scene bundle | Prepared workspace | Distributed PPO |
 
-The lockfile pins Python dependencies including PyTorch 1.11.0+cu113 and Lightning 1.6.2. Obtain the official donor using its tracked [URL and SHA-256](assets/checkpoints/cvt_nuscenes_vehicles_50k.json). Simulator assets, dataset payloads, caches, private checkpoints, and outputs are external to Git. See [CARLA installation](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) for server assets.
+The lockfile pins Python dependencies including PyTorch 1.11.0+cu113 and Lightning 1.6.2. Obtain the official donor using its tracked [URL and SHA-256](assets/checkpoints/cvt_nuscenes_vehicles_50k.json). Simulator assets, dataset payloads, caches, model weights and raw run directories are external to Git. The compact experiment results live under `outputs/`. See [CARLA installation](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) for server assets.
 
 ## Collect and verify data
 
@@ -97,8 +97,8 @@ The fixed-six example requires complete native `train/` and `val/` directories w
 ```bash
 export EC518_DATA_ROOT="/absolute/path/to/completed-six-camera-dataset"
 export EC518_NUSCENES_CHECKPOINT="$PWD/assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt"
-export EC518_TRAIN_OUT="$PWD/outputs/training/stage1"
-export EC518_STAGE2_OUT="$PWD/outputs/training/stage2"
+export EC518_TRAIN_OUT="$PWD/outputs/archive/runs/training/stage1"
+export EC518_STAGE2_OUT="$PWD/outputs/archive/runs/training/stage2"
 TRAINER="$PWD/av_rig_design/cross_view_transformers/scripts/train.py"
 ```
 
@@ -127,7 +127,7 @@ python -B "$TRAINER" +experiment=cvt_diser_six_stage2_v1 --cfg job --resolve
 python -B "$TRAINER" +experiment=cvt_diser_six_stage2_v1
 ```
 
-**Output and success:** fresh runs beneath `outputs/training/stage1/` and `stage2/` contain configuration, logs and checkpoints. The fixed-six profiles save per-epoch checkpoints and `checkpoints/last.ckpt`. Confirm finite losses and the final configured epoch/update count. See [fixed-six training](docs/diser_six_training.md) for schedules, GPU smoke tests and continuation, and the [perception guide](av_rig_design/perception/README.md) for task semantics.
+**Output and success:** fresh runs beneath `outputs/archive/runs/training/stage1/` and `stage2/` contain configuration, logs and checkpoints. The fixed-six profiles save per-epoch checkpoints and `checkpoints/last.ckpt`. Confirm finite losses and the final configured epoch/update count. See [fixed-six training](docs/diser_six_training.md) for schedules, GPU smoke tests and continuation, and the [perception guide](av_rig_design/perception/README.md) for task semantics.
 
 **Saved successful run:** `cvt_diser_frozen4500` completed 40 TRAIN-only epochs and 11,280 updates on 4,500 records. Its setup, checkpoint locations and evaluation inputs are in the [frozen experiment guide](docs/diser_frozen4500.md).
 
@@ -139,7 +139,7 @@ python -B "$TRAINER" +experiment=cvt_diser_six_stage2_v1
 export EC518_PYTHON="$(command -v python)"
 WS="/absolute/path/to/prepared/workspace"
 HOST="simulator-hostname-or-IP"
-BASE="$PWD/outputs/camera_design/experiment_b/my_smoke18"
+BASE="$PWD/outputs/archive/runs/camera_design/experiment_b/my_smoke18"
 ```
 
 Use a fresh output for each invocation. **Verify remote capture** on all three TRAIN and three design-validation cases.
@@ -160,9 +160,9 @@ bash scripts/distributed_ppo.sh learn \
 
 **Output and success:** `$BASE/smoke18/run/summary.json` must report `completed_bounded_run` at 18 timesteps, with 18 ledger rows, PM updates for nonempty rigs, PPO optimization evidence, a complete paired `checkpoint-00000018`, and no `INCOMPLETE` markers. The guide lists the exact artifacts and timing fields.
 
-**Saved successful preflight:** both simulator servers rendered RGB and the earlier remote six-case preflight passed. The first learner then failed during capture. The 120-second remote retry was started by the operator; its completion remains unverified in the available local evidence. A successful smoke establishes bounded execution; useful camera-design results require separate evaluation.
+**Saved successful preflight:** both simulator servers rendered RGB and the earlier remote six-case preflight passed. The first learner timed out during capture. The operator’s terminal reported 18 decisions, 36 perception updates and 72 capture queries on the 120-second retry. Its final learner receipt is unavailable in the local archive. [Distributed attempt records](outputs/ppo_diagnostics/05-distributed-attempts.json) A successful smoke establishes bounded execution; useful camera-design results require separate evaluation.
 
-The preserved [SCC L40S diagnostic instructions](docs/distributed_ppo.md#scc-l40s-diagnostic) describe the alternative prepared deployment. Live SCC startup, rendering and PPO success remain unverified.
+The preserved [SCC L40S diagnostic instructions](docs/distributed_ppo.md#scc-l40s-diagnostic) describe the alternative prepared deployment. Job 9111190 timed out at its first CARLA RPC check. The successful SCC finite-bank run used a separate protocol.
 
 ## Evaluate saved models and camera rigs
 
@@ -173,30 +173,23 @@ The preserved [SCC L40S diagnostic instructions](docs/distributed_ppo.md#scc-l40
 | Original nuScenes CVT | 4.66% | 6.46% |
 | Stage 1 epoch 40 | 43.57% | 43.92% |
 
-**Launch the historical CPU comparison** from the original BU checkout after provisioning the inputs listed in the [comparison guide](docs/diser_frozen4500.md#reproduce-the-town03-comparison). This command is not yet portable.
+**Re-score the Town03 comparison on CPU** from the project root with the retained checkpoint, cached weights and verified data. The evaluator reads the production TRAIN manifest or the retained `datasets/multitask_10k_v1/` release, checks the original 4,500-record TRAIN prefix against the checkpoint, and verifies the evaluation cohort.
 
 ```bash
 python -B scripts/evaluate_diser_town03.py
 ```
 
-**Inputs and limitation:** the script requires the original production manifest/records, both checkpoints, `epoch_metrics.json`, and cached EfficientNet weights at hardcoded BU paths. It has no dataset/checkpoint/output overrides and refuses an existing output directory. These artifacts require separate provisioning; the production dataset is absent from the inspected local checkout. See the [exact input and output inventory](docs/diser_frozen4500.md#reproduce-the-town03-comparison).
+Each run writes a fresh `outputs/archive/runs/evaluation/<timestamp>_frozen4500-town03/` with pooled counts, results and examples. The original results remain at `outputs/archive/runs/frozen4500/evaluation_unseen_town03/`. The 2,500 evaluation records shared Town03 with the training prefix. [Inputs and split](docs/diser_frozen4500.md#reproduce-the-town03-comparison)
 
-**Output and success:** `outputs/20261121_multitask_pretrain_25k_v2_frozen4500_stage1/evaluation_unseen_town03/` contains `metrics.json`, `results.md`, and three scene figures after all 2,500 records pass verification and scoring. These results establish same-town vehicle performance. Independent Town05 evaluation and held-out camera-design comparisons require their own evidence.
+Fixed, random and supplied rigs can be scored on matched design-validation scenes. The final equal-adaptation comparison on untouched TEST intersections remains pending. [Evaluation API](av_rig_design/evaluation/README.md)
 
-Fixed/random/supplied-rig scoring currently uses the [evaluation Python API](av_rig_design/evaluation/README.md) on matched design-validation scenes. Final equal-adaptation and untouched-TEST comparisons remain pending.
+The step-3852 fixed-camera test found that the adapted PPO model reproduced its TRAIN vehicle mask across two different NPC layouts at the same junction. The same-capture camera addition experiment compares each skipped or random second placement against its own one-view baseline. [Vehicle masks and camera-addition results](outputs/ppo_diagnostics/README.md)
 
-The [recorded second-camera diagnostic](av_rig_design/evaluation/README.md#recorded-second-camera-diagnostic) prepares a frozen comparison of PPO's skipped camera and five fixed random additions, each against a first-view-only baseline from the same two-camera capture. It requires the external SCC ledger, paired checkpoint and canonical scene artifacts; CPU input preparation does not launch rendering or learning.
+Signal-only fine-tuning preserved all compared vehicle/lane weights and buffers. On the same 12 Town05 validation records, vehicle IoU at threshold 0.4 was 47.07% for the V1 Stage 1 donor, 36.43% for both pre-PPO Stage 2 checkpoints, and 0.105% after PPO adaptation. V2 scored 0.11%, 3.95% and 12.17% on a separate panel of three saved PPO layouts. [Checkpoint comparisons](outputs/ppo_diagnostics/03-checkpoint-lineage.csv)
 
-A [saved fixed-camera layout test](outputs/diagnostics/20261206_step3852_vehicle_layout_response/REPORT.md) found that the variable-camera PPO step-3852 model reproduced its TRAIN vehicle mask on two different NPC layouts at the same junction. This is a diagnosed adaptation failure on retained local artifacts, not a successful camera-design result; see the report for the initializer comparison and target-diversity audit.
+The controlled density/rig test evaluated two and fifteen NPCs with randomized and canonical six-camera rigs. Both pre-PPO models stayed frozen across 24 matched captures and 48 evaluations. Vehicle IoU remained low in all four conditions. [Matched scene scores](outputs/ppo_diagnostics/04-factorial-scenes.csv) · [Factorial protocol](av_rig_design/evaluation/README.md#controlled-density-and-rig-diagnostic)
 
-The [checkpoint-lineage comparison](outputs/diagnostics/20261206_checkpoint_lineage_comparison/REPORT.md) verified that signal-only fine-tuning preserved all vehicle/lane weights and buffers. On the same 12 Town05 validation records, vehicle IoU at prediction threshold 0.4 was 47.07% for the Stage 1 donor, 36.43% for both pre-PPO Stage 2 checkpoints, and 0.105% after PPO adaptation. This small diagnostic subset is separate from the full validation results. The completed V2 checkpoint also passed a separate CPU evaluation on three saved canonical PPO layouts; vehicle IoU at prediction threshold 0.4 was 0.11%, 3.95%, and 12.17% ([results](outputs/diagnostics/20261207_003755_v2-common-panel/results.json)). These three layouts are not the 12-record or full validation cohort.
-
-The [controlled density/rig diagnostic](av_rig_design/evaluation/README.md#controlled-density-and-rig-diagnostic) prepares 24 matched captures to separate two-versus-fifteen-NPC and random-versus-canonical six-camera effects. Both pre-PPO Stage 2 and V2 checkpoints stayed frozen in a completed 24-condition, 48-inference diagnostic ([results](outputs/diagnostics/20261207_distribution_shift_verified/evaluation/results.json)). Vehicle IoU remained low across both densities and both tested rigs; this does not yet support another PPO search. External BU checkpoint, scene, and V2 worktree inputs are required.
-
-The [same-scene detector fitting check](av_rig_design/perception/README.md#same-scene-detector-learnability) records the sampled baseline. The [dense signal fitting comparison](av_rig_design/perception/README.md#dense-signal-fitting-comparison) prepares two RGB-only variants on the same 12 scenes; performance remains unverified until the manual runs complete.
-
-For the manual 200-scene Town03 governing-light diagnostic, see the [signal pilot commands](av_rig_design/perception/README.md#town03-signal-pilot). The data check verifies the panel before any probe is fitted.
-The [offline localization control](av_rig_design/perception/README.md#offline-localization-control) diagnoses crop size, grid quantization and learned selection on the completed panel. The [native-pixel locator experiment](av_rig_design/perception/README.md#native-pixel-signal-locator) localized a governing head in 28 of 180 visible-positive scenes. The [detection-first control, including training-junction hard negatives](av_rig_design/perception/README.md#detect-traffic-lights-before-selecting-the-governing-head) measures how often an RGB detector proposes a real light before governing selection and color reading. The [additional 5,000-scene TRAIN profile](docs/diser_six_collection.md#additional-5000-train-scenes-on-bu-desktop2) preserves the original randomized v2 acquisition with new seeds and sample IDs.
+At epoch 30 on the 12 detector-fitting scenes, the top ten proposals covered the governing light in 2/12 scenes for dense A, 1/12 for dense B and 0/12 for the sampled baseline. The Town03 governing-light pilot used 200 scenes and measured where localization lost color accuracy. The separate additional 5,000-scene TRAIN acquisition used new seeds and sample IDs. [Signal results](outputs/mucar_v2/02-signal-localization/README.md) · [Signal fitting and evaluation](av_rig_design/perception/README.md) · [Additional collection](docs/diser_six_collection.md#additional-5000-train-scenes-on-bu-desktop2)
 
 ## Run regression checks
 

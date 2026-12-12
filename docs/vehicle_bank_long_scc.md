@@ -2,7 +2,7 @@
 
 SCC job `9143720` completed the 5,004-decision vehicle-only finite-bank experiment on December 7, 2026. Scheduler accounting recorded `failed=0` and `exit_status=0`. The job resumed the paired checkpoint at decision 36 from preflight `9143458` and verified the final `checkpoint-00005004`. The run used all 60 TRAIN masks across 29,526 cumulative perception optimizer steps. Both CARLA children reported segmentation faults during shutdown after the checkpoint verification.
 
-The SCC records are under `/projectnb/rlvn/projects/jungjae/ec518/outputs/vehicle_bank_long5004`. See `job-9143720/job.log` for execution and `full5004-replayfix1/{summary.json,rollouts.jsonl,analysis.jsonl}` for results. The source for that run is pinned by [SOURCE_SHA256SUMS](../SOURCE_SHA256SUMS), SHA-256 `7c25607deb6d6befdeb289ac01da7bb7dadfb095644e254f4049ad065ab2f9be`. From the baseline checkout root, `sha256sum --quiet -c SOURCE_SHA256SUMS` checks all 277 deployed source entries, including the [Vulkan selector](../external/select_carla_vulkan_gpu.py). The source manifest includes five generated CVT package metadata files. This baseline tracks those exact files because the SCC launcher checks their bytes. The bank, model weights, and run outputs are provisioned separately.
+The workstation mirror is `outputs/archive/scc/scc-job-9143720/`. The [compact job record](../outputs/vehicle_bank/scc-job-9143720/README.md) includes reporting metrics and checkpoint provenance. The original SCC records are under `outputs/vehicle_bank_long5004/` in the SCC EC518 project. See `job-9143720/job.log` for execution and `full5004-replayfix1/{summary.json,rollouts.jsonl,analysis.jsonl}` for results. The source for that run is pinned by [SOURCE_SHA256SUMS](../SOURCE_SHA256SUMS), SHA-256 `7c25607deb6d6befdeb289ac01da7bb7dadfb095644e254f4049ad065ab2f9be`. Run `sha256sum --quiet -c SOURCE_SHA256SUMS` inside `outputs/archive/deployments/vehicle_bank_long5004_replayfix1/source/` or the baseline checkout at `357b944212c87bc64db3414c4f7eb1f21f49b30f`. This checks all 277 deployed source entries, including the [Vulkan selector](../external/select_carla_vulkan_gpu.py). The source manifest includes five generated CVT package metadata files. This baseline tracks those exact files because the SCC launcher checks their bytes. The bank, model weights, and run outputs are provisioned separately.
 
 ### Replay correction after failed preflight 9141097
 
@@ -12,7 +12,7 @@ On **bu-desktop**, transfer only the fresh 20 MiB corrected source bundle. Keep 
 
 ```bash
 cd /home/jungjae/project/ec518_project
-DEPLOY="$PWD/outputs/deploy/vehicle_bank_long5004_replayfix1/source"
+DEPLOY="$PWD/outputs/archive/deployments/vehicle_bank_long5004_replayfix1/source"
 REMOTE=/projectnb/rlvn/projects/jungjae/ec518/experiments/20261207_vehicle_bank_long5004_replayfix1
 (cd "$DEPLOY" && sha256sum --quiet -c SOURCE_SHA256SUMS)
 ssh jungjae@scc1.bu.edu "mkdir '$REMOTE' '$REMOTE/source'"
@@ -65,25 +65,16 @@ Use the monitoring and pass-receipt checks in section 3 below. For section 4, us
 
 The long bank contains 60 TRAIN layouts, the original three design-validation layouts, and nine additional Town05 analysis layouts. PPO samples six distinct TRAIN layouts at each nonempty decision. The original optional placement gate, six-decision episodes, vehicle IoU reward at threshold 0.4, PPO `n_steps=18`, minibatch 6, ten epochs, and learning rate 0.0003 remain explicit in [`vehicle_bank_long5004.yaml`](../av_rig_design/configs/vehicle_bank_long5004.yaml). The PM OneCycle horizon is 30,024 sampled-case updates. Fixed one- and six-camera scores on matched captures are required before PPO. The first full job resumes from a separately verified decision-36 checkpoint.
 
-**Current bank recovery:** the first manual capture stopped after 60 TRAIN and six of nine added validation layouts because one natural-night RGB view failed an overly strict brightness cutoff. The saved view is spatially nonconstant and its frame and vehicle target pass. A revised blank-frame check and one-time migration preserve the 66 accepted layouts and the rejected raw evidence. On bu-desktop, before any transfer, run this offline migration and then resume only the missing three validation layouts against an exclusive, empty, asynchronous CARLA server on port 2070:
+**Historical bank recovery.** the first manual capture stopped after 60 TRAIN and six of nine added validation layouts because one natural-night RGB view failed an overly strict brightness cutoff. The saved view is spatially nonconstant and its frame and vehicle target pass. A revised blank-frame check and one-time migration preserve the 66 accepted layouts and the rejected raw evidence. The operator quarantined the rejected capture, migrated the partial manifest, then captured the three remaining layouts. The accepted manifest’s SHA-256 is `de37a124708c28d8a59ee5559f3357ab692918a8f0e809122c3daa60114a4e3d`. The original interrupted records and accepted capture remain in the private archive. The completed bank can be checked offline on bu-desktop.
 
 ```bash
-cd /home/jungjae/project/ec518_project
-export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
-BANK="$PWD/outputs/camera_design/vehicle_bank_long_20261207/bank"
-ORIGIN="$PWD/outputs/camera_design/vehicle_bank_20261207_084145/bank/manifest.json"
-mkdir -p "$BANK/quarantine"
-mv -n "$BANK/vehicle-analysis_validation-006.npz" "$BANK/quarantine/"
-.venv/bin/python -B -m av_rig_design.simulation.vehicle_bank_long migrate --output "$BANK"
-nice -n 10 .venv/bin/python -B -u -m av_rig_design.simulation.vehicle_bank_long capture \
-  --origin-manifest "$ORIGIN" --output "$BANK" \
-  --host 127.0.0.1 --port 2070 --tm-port 8070 --timeout 120 \
-  --exclusive-server --resume
+cd "$HOME/project/ec518_project"
+BANK="$PWD/outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank"
 .venv/bin/python -B -m av_rig_design.simulation.vehicle_bank_long verify \
   --manifest "$BANK/manifest.json"
 ```
 
-The migration command is offline and validates the exact interrupted manifest and source hash. The capture command alone contacts CARLA. Transfer the bank only after `complete.json` exists and `verify` reports 60/3/9 distinct masks.
+The expected content-distinct vehicle-mask counts are 60 TRAIN, three historical design-validation and nine additional validation.
 
 ## 1. Stage immutable inputs from bu-desktop
 
@@ -94,10 +85,10 @@ cd /home/jungjae/project/ec518_project
 export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
 export CUDA_VISIBLE_DEVICES=''
 PY="$PWD/.venv/bin/python"
-BANK="$PWD/outputs/camera_design/vehicle_bank_long_20261207/bank"
-ASSETS="$PWD/outputs/deploy/vehicle_bank_long5004/assets"
+BANK="$PWD/outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank"
+ASSETS="$PWD/outputs/archive/deployments/vehicle_bank_long5004/assets"
 SELECTOR="$PWD/external/select_carla_vulkan_gpu.py"
-DEPLOY="$PWD/outputs/deploy/vehicle_bank_long5004/source"
+DEPLOY="$PWD/outputs/archive/deployments/vehicle_bank_long5004/source"
 
 test -f "$BANK/complete.json"
 "$PY" -B -m av_rig_design.simulation.vehicle_bank_long verify --manifest "$BANK/manifest.json"
@@ -310,9 +301,9 @@ export CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_
 export TORCH_HOME="$PWD/.cache/torch"
 PY="$PWD/.venv/bin/python"
 PROFILE=av_rig_design/configs/vehicle_bank_long5004.yaml
-LONG="$PWD/outputs/camera_design/vehicle_bank_long_20261207"
+LONG="$PWD/outputs/archive/runs/camera_design/vehicle_bank_long_20261207"
 BANK="$LONG/bank/manifest.json"
-DONOR="$PWD/outputs/deploy/vehicle_bank_long5004/assets/stage1.ckpt"
+DONOR="$PWD/outputs/archive/deployments/vehicle_bank_long5004/assets/stage1.ckpt"
 "$PY" -B -m av_rig_design.simulation.vehicle_bank_long verify --manifest "$BANK"
 "$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
   --prepare-settings "$LONG/local18-settings.json" --bank "$BANK" \
