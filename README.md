@@ -182,6 +182,7 @@ python -B scripts/evaluate_diser_town03.py
 Fixed/random/supplied-rig scoring currently uses the [evaluation Python API](av_rig_design/evaluation/README.md) on matched design-validation scenes. Final equal-adaptation and untouched-TEST comparisons remain pending.
 
 For the manual 200-scene Town03 governing-light diagnostic, see the [signal pilot commands](av_rig_design/perception/README.md#town03-signal-pilot). The data check verifies the panel before any probe is fitted.
+The [additional 5,000-scene TRAIN profile](docs/diser_six_collection.md#additional-5000-train-scenes-on-bu-desktop2) preserves the original randomized v2 acquisition with new seeds and sample IDs.
 
 ## Run regression checks
 

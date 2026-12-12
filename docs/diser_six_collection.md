@@ -35,6 +35,75 @@ The desktop launcher targets **one record from each of 25,000 separately seeded 
 
 The DISeR paper describes randomized rigs. The public disk scraper chooses among 700 catalog entries with only three distinct layouts. Six independent uniform mounts are our reconstruction of the published objective using the released design bounds. The historical sampling distribution is unknown. Camera count remains variable in PPO. The released catalog and the earlier ten-record randomized pilot are documented in the desktop verification archive. [Paper §4.2.1](https://openaccess.thecvf.com/content/ICCV2023/papers/Klinghoffer_DISeR_Designing_Imaging_Systems_with_Reinforcement_Learning_ICCV_2023_paper.pdf#page=7) · [Released camera search space](https://github.com/tzofi/diser/blob/a49fe9c0f42eb613f27eec0b91fe86dbf1b05655/av_rig_design/env.py#L180-L201)
 
+## Additional 5,000 TRAIN scenes on bu-desktop2
+
+The [additional5k profile](../av_rig_design/configs/diser_random_six_additional5k_v2.yaml) keeps the original v2 acquisition procedure. It draws ordinary random scenes with natural signal phases, without signal quotas, eligibility screening or scheduled pauses. It does not guarantee 5,000 usable signal examples. Vehicle, lane and lane-validity targets remain present for joint training.
+
+| Difference | Original 25k | Additional 5k |
+| --- | --- | --- |
+| TRAIN target | 25,000 trajectories | 5,000 trajectories |
+| TRAIN seeds | 42–25,041 | 25,042–30,041 |
+| Sample IDs | `train-0000000`–`train-0024999` | `train-0025000`–`train-0029999` |
+| Local trial directory indices | 0–24,999 | 0–4,999, with sample index offset 25,000 |
+| Destination | `datasets/20261121_multitask_pretrain_25k_v2` | `datasets/20261205_multitask_pretrain_5k_v2` |
+| tmux session | `ec518-diser-random-25k` | `ec518-diser-random-5k` |
+| Provenance | Historical source/config hashes | New pinned profile/source hashes, including offset-aware writer and loader |
+
+Town03_Opt, all map layers, waypoint/weather/NPC sampling, Autopilot, randomized six-camera bounds, natural phases, 150 ticks, retained tick 51, sensor resolutions and format version 3 are unchanged. The optional VAL definition is retained to satisfy the native protocol; this launcher collects TRAIN only and leaves VAL empty. Different seeds avoid repeated indexed draws, not repeated junctions.
+
+No new signal metadata is needed. `annotations.signal` records controller identity, state/frame, association status and per-view visibility. `auxiliary_evidence.light_records` retains OpenDRIVE IDs and world head corners. Each projected head hull gives a rectangle by floor/ceil of its pixel bounds, clipped to 400×224. Raw semantics/depth, calibration and frame IDs retain the visibility evidence. Missing/out-of-view projections are not fabricated. Absence and unresolved association remain distinct. These annotation-only inputs never become PM prediction inputs.
+
+Transfer the prepared code once from bu-desktop, before starting the new collection. The bundle contains the reviewed uncommitted source, not datasets, checkpoints or an environment. Do not update that deployment while it owns a collection.
+
+```bash
+rsync -av --progress \
+  /home/jungjae/project/ec518_project/outputs/diagnostics/20261205_additional5k-preparation/code/ \
+  bu-desktop2:~/ec518_additional5k_v2/
+```
+
+The prepared source bundle runs separately from the workstation checkout, using its existing Python environment and CARLA assets. After transferring the bundle, run this setup on bu-desktop2. Override `CARLA_ROOT` if its installation is elsewhere. These commands do not install dependencies.
+
+```bash
+CODE="$HOME/ec518_additional5k_v2"
+PROJECT="$HOME/project/ec518_project"
+cd "$CODE"
+sha256sum --quiet -c SOURCE_SHA256SUMS
+export PYTHONPATH="$CODE"
+PY="$PROJECT/.venv/bin/python"
+CONFIG="$CODE/av_rig_design/configs/diser_random_six_additional5k_v2.yaml"
+DATASET="$PROJECT/datasets/20261205_multitask_pretrain_5k_v2"
+CARLA_ROOT="$PROJECT/assets/carla/0.9.15"
+LAUNCHER=av_rig_design.data_collection.diser_25k_launcher
+```
+
+Use an idle GPU on bu-desktop2; inspect `nvidia-smi` before launching. Preflight is read-only. It checks pinned source/configuration, existing simulator/collector ownership, required CARLA files, port availability and disk space. It requires approximately **80.3 GiB free** initially, including 15% size margin and an 8 GiB reserve. Space checks adapt to observed record sizes. Remote host availability is verified by this command, not by the preparation on bu-desktop.
+
+```bash
+"$PY" -B -m "$LAUNCHER" start --config "$CONFIG" --output "$DATASET" \
+  --server-root "$CARLA_ROOT" --check
+```
+
+Launch starts CARLA and a detached worker supervised by the existing bounded recovery mechanism. It targets all 5,000 records continuously. RPC/streaming ports 2076–2078 and Traffic Manager port 8176 are unchanged. Leave any existing owner running and launch only after preflight passes.
+
+```bash
+"$PY" -B -m "$LAUNCHER" start --config "$CONFIG" --output "$DATASET" \
+  --server-root "$CARLA_ROOT"
+```
+
+Status is read-only; resume verifies existing records and preserves retry history. Run resume only after an interrupted collection has stopped.
+
+```bash
+"$PY" -B -m "$LAUNCHER" status --config "$CONFIG" --output "$DATASET"
+"$PY" -B -m "$LAUNCHER" resume --config "$CONFIG" --output "$DATASET" \
+  --server-root "$CARLA_ROOT"
+```
+
+Final verification must report 5,000 complete TRAIN records. Expect 30,000 rig RGB images and 5,000 overhead RGB witnesses within the NPZ files. Logs and crash history remain under the dataset's `launcher/` and `server-episodes/`; `launcher/verified-train.json` records completion. Keep the deployed source bundle unchanged for later resume. Historical 25k resume still requires its original source qualification; this new profile does not bypass that gate.
+
+```bash
+"$PY" -B -m av_rig_design.data_collection.diser_dataset --verify --output "$DATASET"
+```
+
 ## Run on the BU desktop
 
 From the repository root, check the inputs and then start the detached collection. These historical shell wrappers require the Python environment at `.venv/bin/python`; they do not use `EC518_PYTHON`. The second command starts CARLA and writes records. The source/resume qualification above must pass first.

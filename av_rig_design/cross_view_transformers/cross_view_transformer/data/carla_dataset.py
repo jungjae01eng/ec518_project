@@ -546,6 +546,9 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
 
     def _check_six_view_manifest(self, manifest, names):
         target = manifest.get('target_samples')
+        offset = manifest.get('sample_index_offset', 0)
+        if type(offset) is not int or offset < 0:
+            raise ValueError('Invalid fixed six-view sample index offset')
         self.config_sha256 = manifest.get('config_sha256')
         if (manifest.get('camera_names') != list(names) or self.split not in ('train', 'val', 'test')
                 or type(self.pilot) is not bool or type(target) is not int or target < len(self.samples)
@@ -553,7 +556,8 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
                 or not isinstance(self.config_sha256, str) or len(self.config_sha256) != 64
                 or any(c not in '0123456789abcdef' for c in self.config_sha256)):
             raise ValueError('Invalid fixed six-view split identity, camera order, or sample count')
-        for index, record in enumerate(self.samples):
+        for position, record in enumerate(self.samples):
+            index = offset + position
             digest = record.get('sha256')
             path = Path(record['path'])
             if (type(record.get('index')) is not int or record['index'] != index or record.get('split', self.split) != self.split

@@ -188,6 +188,62 @@ class DesktopLauncherTests(unittest.TestCase):
         _, old_steps = native.load_plan(native.AV_ROOT / 'configs/diser_random_six_collection_v1.yaml')
         self.assertEqual(old_steps, tuple(range(50, 150, 10)))
 
+    def test_additional_profile_only_changes_identity_count_and_preserves_worker_config(self):
+        from copy import deepcopy
+        original, steps = native.load_plan(launcher.CONFIG)
+        additional, other_steps = native.load_plan(launcher.ADDITIONAL_CONFIG)
+        expected = deepcopy(original)
+        expected['profile'] = 'diser_random_six_additional5k_v2'
+        expected['splits']['train'].update(trials=5000, seed_offset=25000, sample_index_offset=25000)
+        self.assertEqual(additional, expected)
+        self.assertEqual(other_steps, steps)
+        spec, _ = launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+        self.assertEqual(launcher.train_target(spec), 5000)
+        self.assertEqual(native.split_manifest(spec, 'train', steps)['sample_index_offset'], 25000)
+        self.args.config = launcher.ADDITIONAL_CONFIG
+        command = launcher.worker_command(self.args, 'attempt')
+        self.assertEqual(command[command.index('--config') + 1], str(launcher.ADDITIONAL_CONFIG))
+        self.assertEqual(launcher.collection_session(self.args.config), 'ec518-diser-random-5k')
+        with patch.object(native, 'protocol', return_value=dict(spec, changed=True)), \
+                self.assertRaisesRegex(ValueError, 'differ'):
+            launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+
+    def test_additional_worker_crosses_500_and_stops_at_5000_without_touching_history(self):
+        spec, steps = launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+        self.args.config = launcher.ADDITIONAL_CONFIG
+        self.root.mkdir()
+        (self.root/'launcher').mkdir()
+        native.save_json(self.root/'protocol.json', spec)
+        for split in ('train', 'val'):
+            native.recover_split(self.root, spec, split, steps)
+        manifest = native.split_manifest(spec, 'train', steps)
+        manifest['samples'] = [{'index':25000+i} for i in range(499)]
+        history = self.root/'launcher/crash-recovery.json'
+        native.save_json(history, {'preserved_test_history': True})
+        before = history.read_bytes()
+        admitted = []
+        def advance(root, saved_spec, split, cadence, current, capture, limit):
+            self.assertEqual((split, cadence, limit), ('train', (50,), 1))
+            # Two boundaries stand in for the intervening successfully committed records.
+            count = 500 if not admitted else 5000
+            current['samples'].extend({'index':25000+i} for i in range(len(current['samples']), count))
+            current['status'] = 'complete' if count == 5000 else 'collecting'
+            native.save_json(root/'train/manifest.json', current)
+            admitted.append(count)
+        with patch.object(native, 'recover_split', return_value=manifest), \
+                patch.object(native, 'collect_trials', side_effect=advance), \
+                patch.object(launcher, 'check_disk', return_value=1) as disk, \
+                patch.object(launcher, 'review_gate') as gate:
+            launcher.run_worker(self.args, spec, steps)
+            self.assertEqual(admitted, [500, 5000])
+            disk.assert_called_once_with(self.root, manifest['samples'], 5000, 5000)
+            gate.assert_not_called()
+            self.server.assert_called_once()
+            self.assertEqual(native.read_json(self.root/'launcher/verified-train.json')['records'], 5000)
+            launcher.run_worker(self.args, spec, steps)
+            self.server.assert_called_once()  # Completed resume never starts CARLA again.
+        self.assertEqual(history.read_bytes(), before)
+
     def test_first_stop_manual_approval_and_verified_completion(self):
         self.initialize()
         self.worker()

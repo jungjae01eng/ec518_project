@@ -20,13 +20,15 @@ from cross_view_transformer.common import setup_data_module
 from cross_view_transformer.data.carla_dataset import CarlaManifestDataset
 
 
-def fixture(root, split='train', count=1, edit=None, auxiliary=True):
+def fixture(root, split='train', count=1, edit=None, auxiliary=True, offset=0):
     part = root / split
     part.mkdir(exist_ok=True)
     config_hash = hashlib.sha256(b'synthetic six-view calibration').hexdigest()
     manifest = dict(format_version=FORMAT_VERSION, task=TASK, split=split, status='complete',
                     pilot=True, target_samples=count, config_sha256=config_hash,
                     camera_names=list(CAMERA_NAMES), samples=[])
+    if offset:
+        manifest['sample_index_offset'] = offset
     poses = np.repeat(np.eye(4)[None], 6, axis=0)
     poses[:, 1, 3] = np.arange(6)
     fovs = np.arange(80., 86.)
@@ -34,7 +36,8 @@ def fixture(root, split='train', count=1, edit=None, auxiliary=True):
     K = np.array([[[f, 0, 200], [0, f, 112], [0, 0, 1]] for f in focals], dtype=np.float32)
     E = (OPTICAL_FROM_CARLA @ np.linalg.inv(poses) @ RH_TO_CARLA).astype(np.float32)
     for i in range(count):
-        name, frame = f'{split}-{i:07d}', 100 + i
+        index = offset + i
+        name, frame = f'{split}-{index:07d}', 100 + i
         path = part / (name + '.npz')
         image = np.zeros((6, 3, 224, 400), dtype=np.uint8)
         image[:, 0, 0, 0] = i
@@ -43,7 +46,7 @@ def fixture(root, split='train', count=1, edit=None, auxiliary=True):
         bev[0, 100, 100] = 1
         fields = dict(image=image, intrinsics=K, extrinsics=E, bev=bev, camera_names=np.asarray(CAMERA_NAMES),
                       camera_ego_poses_carla=poses, camera_fov_degrees=fovs, sample_id=np.array(name),
-                      split=np.array(split), sample_index=np.int64(i), config_sha256=np.array(config_hash),
+                      split=np.array(split), sample_index=np.int64(index), config_sha256=np.array(config_hash),
                       rgb_frame_ids=np.full(6, frame, np.int64), snapshot_frame=np.int64(frame))
         if auxiliary:
             fields.update(lane_bev=np.zeros_like(bev), lane_valid=np.zeros_like(bev, dtype=bool),
@@ -52,7 +55,7 @@ def fixture(root, split='train', count=1, edit=None, auxiliary=True):
         if edit:
             edit(fields)
         np.savez_compressed(path, **fields)
-        manifest['samples'].append(dict(sample_id=name, index=i, split=split, path=path.name,
+        manifest['samples'].append(dict(sample_id=name, index=index, split=split, path=path.name,
                                         camera_count=6, camera_names=list(CAMERA_NAMES), snapshot_frame=frame,
                                         sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     (part / 'manifest.json').write_text(json.dumps(manifest))
@@ -83,6 +86,21 @@ class SixViewTrainingTest(unittest.TestCase):
         with self.assertRaises(StopIteration):
             next(batches)
         self.assertEqual(set(full), {'image', 'intrinsics', 'extrinsics', 'bev', 'view'})
+
+    def test_offset_manifest_loads_all_tasks_without_reindexing_samples(self):
+        manifest = fixture(self.root, count=2, offset=25000)
+        dataset = CarlaManifestDataset(self.root/'train', load_multitask_targets=True)
+        self.assertEqual([s['sample_id'] for s in dataset.samples], ['train-0025000','train-0025001'])
+        self.assertEqual(tuple(dataset[0]['image'].shape), (6,3,224,400))
+        self.assertEqual(tuple(dataset[0]['bev'].shape), (1,200,200))
+        self.assertIn('lane_bev', dataset[0])
+        self.assertIn('lane_valid', dataset[0])
+        self.assertEqual(int(dataset[1]['signal_state']), 1)
+        path = self.root/'train/manifest.json'
+        for offset in (-1, True, 0, '25000'):
+            path.write_text(json.dumps(dict(manifest, sample_index_offset=offset)))
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                CarlaManifestDataset(self.root/'train')
 
     def test_stage2_preserves_inputs_and_existing_missing_or_invisible_supervision(self):
         fixture(self.root, count=2)

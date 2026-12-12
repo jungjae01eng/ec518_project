@@ -133,6 +133,45 @@ class ReconstructedTrialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'simulator clock'):
             dataset.recover_split(root, spec, 'train', steps, verify_only=True)
 
+    def test_offset_records_preserve_global_identity_through_recovery(self):
+        spec = copy.deepcopy(self.spec)
+        spec['plan']['splits']['train'].update(sample_index_offset=25000, seed_offset=25000)
+        root = self.root / 'additional'
+        manifest = dataset.recover_split(root, spec, 'train', self.steps)
+        empty = copy.deepcopy(manifest)
+        self.assertEqual(manifest['sample_index_offset'], 25000)
+        self.assertNotIn('sample_index_offset', self.manifest)
+        dataset.collect_trials(root, spec, 'train', self.steps, manifest, FakeCapture(), 1)
+        first = copy.deepcopy(manifest['samples'])
+        dataset.save_json(root/'train/manifest.json', empty)
+        manifest = dataset.recover_split(root, spec, 'train', self.steps)
+        self.assertEqual(manifest['samples'], first)
+        dataset.collect_trials(root, spec, 'train', self.steps, manifest, FakeCapture(), 1)
+        verified = dataset.recover_split(root, spec, 'train', self.steps, verify_only=True)
+        self.assertEqual([r['index'] for r in verified['samples']], [25000,25001,25002,25003])
+        self.assertEqual([r['sample_id'] for r in verified['samples']],
+                         [f'train-{i:07d}' for i in range(25000,25004)])
+        self.assertEqual([r['scene_seed'] for r in verified['samples']], [25042,25042,25043,25043])
+        self.assertEqual(verified['samples'][:2], first)
+        for row in verified['samples']:
+            with np.load(root/'train'/row['path'], allow_pickle=False) as saved:
+                self.assertEqual(int(saved['sample_index']), row['index'])
+                self.assertEqual(str(saved['sample_id']), row['sample_id'])
+        # Repeated recovery cannot create another record or silently renumber a payload.
+        self.assertEqual(dataset.recover_split(root, spec, 'train', self.steps), verified)
+        with self.assertRaisesRegex(ValueError, 'Manifest settings differ'):
+            dataset.recover_split(root, self.spec, 'train', self.steps)
+
+    def test_plan_rejects_invalid_sample_offsets(self):
+        import yaml
+        plan = copy.deepcopy(self.spec['plan'])
+        path = self.root / 'plan.yaml'
+        for offset in (-1, True, 1.5, '25000'):
+            plan['splits']['train']['sample_index_offset'] = offset
+            path.write_text(yaml.safe_dump(plan))
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, 'Sample index offset'):
+                dataset.load_plan(path)
+
     def test_annotation_failure_keeps_the_original_vehicle_observations(self):
         with patch.object(dataset,'annotate_observation',side_effect=RuntimeError('teacher unavailable')):
             dataset.collect_trials(self.root,self.spec,'train',self.steps,self.manifest,FakeCapture(),1)
