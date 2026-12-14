@@ -1,66 +1,172 @@
-# Pipeline
+# Experiment pipeline
 
-## Purpose
+## Overview
 
-Connect camera decisions, CARLA capture, perception fitting and PPO execution. The shared runner keeps TRAIN fitting separate from design-validation rewards and reserves TEST for the final comparison.
-
-## Architecture
-
-<!-- BEGIN EC518 ARCHITECTURE -->
-```mermaid
-%% Canonical README diagram. Run python docs/update_architecture.py --write after editing.
-flowchart TB
-    SIM["CARLA scenes and labels"]
-    DATA["Dataset collection<br/>saved TRAIN / VAL / TEST"]
-    STAGES["Supervised training<br/>Stage 1 vehicle CVT → Stage 2 three-task PM"]
-    PM["PM inference<br/>RGB + calibration → vehicle / lane / signal"]
-    CD["Camera Designer<br/>camera rig actions"]
-    LOOP["Shared execution<br/>separate DV then TRAIN captures"]
-    SCORE["Frozen DV scoring<br/>vehicle / signal / joint reward"]
-    FIT["TRAIN-only PM updates<br/>all three supervised losses"]
-    PPO["PPO policy updates<br/>after a completed rollout"]
-    EVAL["Held-fixed DV comparisons<br/>fixed / random / supplied rigs"]
-    FINAL["Common-initializer adaptation → TEST<br/>pending research workflow"]
-
-    SIM --> DATA
-    DATA -->|TRAIN only| STAGES
-    STAGES -->|initial weights| PM
-    CD -->|rig| LOOP
-    LOOP -->|apply rig and capture| SIM
-    SIM -->|RGB, calibration and separate targets| LOOP
-    LOOP -->|DV RGB and calibration| PM
-    PM -->|DV predictions| SCORE
-    LOOP -->|DV targets| SCORE
-    SCORE -->|reward, then fit| FIT
-    LOOP -->|TRAIN inputs and targets| FIT
-    FIT -->|updated PM weights| PM
-    FIT -->|rewarded transitions| PPO
-    PPO -->|updated policy| CD
-    LOOP -->|next DV RGB + calibration| CD
-    PM -->|frozen predictions| EVAL
-    EVAL -. selected rig .-> FINAL
-    STAGES -. common initializer .-> FINAL
-    DATA -. held-out TEST .-> FINAL
-
-    classDef default fill:#edf0f3,stroke:#8a929b,color:#35404c
-    classDef focus fill:#173e68,stroke:#0d2947,color:#ffffff
-    classDef pending fill:#edf0f3,stroke:#8a929b,color:#35404c,stroke-dasharray:5 4
-    class FINAL pending
-    class LOOP focus
-```
-<!-- END EC518 ARCHITECTURE -->
+The canonical entry point is `python -B -m av_rig_design.pipeline.experiment`. Select a profile explicitly: historical panel/finite-bank runs and V3 fresh-scene runs have different reward and acquisition protocols. The supported V3 control is vehicle-only; multi-task V3 profiles remain blocked at admission.
 
 ## Files
 
 | File | Responsibility |
 | --- | --- |
-| [environment.py](environment.py) | Shared Gym steps, split contracts and environment state |
-| [experiment.py](experiment.py) | A/B profile checks, CPU admission, bounded execution and paired resume |
-| [vehicle_baseline.py](vehicle_baseline.py) | Separate vehicle-only DISeR entry point and legacy modes |
+| [experiment.py](experiment.py) | CLI, profile validation, historical execution, shared construction |
+| [fresh_experiment.py](fresh_experiment.py) | V3 settings, execution, frozen development references and recovery |
+| [environment.py](environment.py) | Camera decisions, observations, reward, PM fitting and environment state |
+| [vehicle_baseline.py](vehicle_baseline.py) | Historical DISeR vehicle-only implementation and CLI |
+| [V3 vehicle profile](../configs/mucar_v3_vehicle.yaml) | Executable vehicle control, fixed/random references and budgets |
+| [V3 C](../configs/mucar_v3_c_unvalidated.yaml) / [V3 D](../configs/mucar_v3_d_unvalidated.yaml) | Unvalidated multi-task configurations; execution is deliberately rejected |
+
+## Implementation
+
+| Protocol | PPO reward and next observation | Perception fitting | Evaluation |
+| --- | --- | --- | --- |
+| Historical shared panels | Separate design-validation capture | TRAIN panel, configured task losses | Development selection data |
+| Historical vehicle banks | Replayed design-validation scenes | Replayed TRAIN vehicle targets | Fixed references and separate analysis layouts |
+| `mucar_v3_fresh_v1` | Current fresh TRAIN capture, scored **before** fitting | Two mean-loss passes through a six-observation FIFO | Separate frozen development bank; never reward, PPO observation or FIFO |
+
+V3 uses one learner, six decisions per episode, rollout 18/minibatch 6/10 PPO epochs, LR 0.0003, seed 2022 and vehicle foreground IoU@0.4 without a camera penalty. Empty rigs receive zero reward, no capture and no PM update. A nonempty rig draws one scene even if the action skips adding another camera. Its synchronized RGB/intrinsics/extrinsics become the next policy observation; labels only supervise/score the PM.
+
+The vehicle CVT PM and policy encoder are separate donor-initialized models. Every retained FIFO example contributes `loss / FIFO_length` before each optimizer step. AdamW/OneCycle keeps max LR 0.0004, weight decay 0.01 and a 10,008-update horizon from the first smoke; resume does not extend it. Normal BN is the default. `--pm-bn-mode frozen_running_stats` retains donor running means, variances and counters during PM fitting while affine weights remain trainable. The mode is checkpoint provenance and cannot change on resume.
+
+V3 reserves whole maps: TRAIN Town03_Opt, development Town05_Opt, TEST Town01_Opt. Each fresh capture requests 15 NPCs, records actual counts, scene seed, poses/boxes, frame IDs, calibration and target hash. The current protocol uses ego clearance 0.10 m, NPC clearance 0.05 m and at most eight ego attempts; only spawn collisions resample a waypoint on the same scene RNG. The historical 24-scene admission diagnostic allowed 12 attempts (23 first-attempt successes, one second-attempt success). Private Traffic Manager cache preparation and exact-frame validation are described in [simulation](../simulation/README.md).
+
+This is an EC518 vehicle control, not an exact DISeR reproduction. Its donor, corrected coordinates/synchronization, reward source, next observation, FIFO loss and schedule differ from historical protocols. Changing finite-bank to fresh-scene execution does not isolate scene diversity alone.
+
+## MuCaR V3 fresh-scene protocol
+
+Run from the repository root on branch **`mucar_v3`**, after [environment and sequential CARLA setup](../../README.md). Commands here are source/parser-checked; preparation/CPU restoration and earlier normal-BN live 18/36 runs have separate recorded evidence. The finalized checkpoint/cleanup ordering is CPU-regression-verified, not a new live run. SCC CUDA and a long V3 run remain unverified.
+
+### Required external inputs
+
+| Input | Requirement |
+| --- | --- |
+| Stage 1 donor | Teammate scratch 10k vehicle checkpoint, epoch 28 / 17,500 updates; SHA256 `6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676` |
+| Development bank | Manifest SHA256 `de37a124708c28d8a59ee5559f3357ab692918a8f0e809122c3daa60114a4e3d`, original completion receipt and all nine `analysis_validation` NPZ payloads |
+| Constructor weights | EfficientNet-B4 cache under `$TORCH_HOME/hub/checkpoints/` |
+| Simulator | Exclusive, empty, asynchronous, rendering-enabled TRAIN 2070/Town03_Opt and DEV 2080/Town05_Opt; free TM 8070 |
+
+These ignored artifacts are not delivered by Git; obtain them separately. See the [dataset inventory](../../datasets/README.md). Do not substitute another Stage 1 checkpoint or regenerate the pinned development manifest under the same identity.
+
+### Prepare settings and admit offline
+
+Use the activated Python environment; change `DONOR` and `BANK` to provisioned absolute paths. Each settings file and run output must be new. This preparation does not contact CARLA.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
+export CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+export TORCH_HOME="$PWD/.cache/torch"
+PY="$(command -v python)"
+PROFILE=av_rig_design/configs/mucar_v3_vehicle.yaml
+DONOR="$PWD/outputs/archive/deployments/vehicle_bank_long5004/assets/stage1.ckpt"
+BANK="$PWD/outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank/manifest.json"
+BASE="$PWD/outputs/archive/runs/camera_design/mucar_v3_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$BASE"
+printf '%s  %s\n' 6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676 "$DONOR" | sha256sum -c -
+cat > "$BASE/scene.json" <<'JSON'
+{
+  "map_name": "Town03_Opt", "development_map": "Town05_Opt", "test_map": "Town01_Opt",
+  "seed": 2022, "host": "127.0.0.1", "port": 2070, "tm_port": 8070,
+  "timeout": 120.0, "warmup_frames": 0,
+  "spawn_clearance": 0.05, "ego_spawn_clearance": 0.10, "max_spawn_attempts": 8
+}
+JSON
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-settings "$BASE/smoke18-settings.json" \
+  --scene-config "$BASE/scene.json" --bank "$BANK" --checkpoint "$DONOR" \
+  --output "$BASE/smoke18" --device cpu --stop-timesteps 18 --validation-port 2080
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --run-settings "$BASE/smoke18-settings.json"
+```
+
+Omitting `--pm-bn-mode` keeps normal BN; add `--pm-bn-mode normal` or `--pm-bn-mode frozen_running_stats` to **fresh preparation only** for an explicit control. Frozen BN has offline validation only, not a completed live V3 PPO trajectory. Profile-only inspection may show incomplete final-research requirements; settings admission checks the actual bounded execution inputs.
+
+### Optional two-capture check and bounded execution
+
+Prepare a separate output for capture validation, then launch only after checking simulator ownership/readiness. `--capture-check` loads no perception model and captures two fresh TRAIN scenes at the same fixed six-camera rig.
+
+```bash
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-settings "$BASE/capture-settings.json" \
+  --scene-config "$BASE/scene.json" --bank "$BANK" --checkpoint "$DONOR" \
+  --output "$BASE/capture-check" --device cpu --stop-timesteps 18 --validation-port 2080
+"$PY" -B -u -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --run-settings "$BASE/capture-settings.json" --capture-check
+python -m json.tool "$BASE/capture-check/capture-check.json"
+
+# Launch only after inspecting the two captures; this runs real PM/PPO fitting.
+"$PY" -B -u -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --run-settings "$BASE/smoke18-settings.json" --execute
+```
+
+Check actual vehicle arrangements/target content, not just distinct scene IDs. Successful smoke evidence includes 18 decisions, three episodes, one rollout, ten PPO epochs/30 minibatch steps, two PM updates per nonempty decision, finite metrics and a verified `checkpoint-00000018`. Zero-camera decisions are valid. Passing mechanics does not establish useful camera-design performance.
+
+### Development evaluation and recovery
+
+`--execute` evaluates frozen fixed-one, fixed-six and three seeded random-six rigs on nine development layouts before training, every 108 decisions and at a bounded stop. The fixed-one baseline uses the first view of the six-camera capture. All valid random rigs are retained, not best-of-random selected. PM parameters/buffers, training counters and software RNG are preserved. These scores are reference-rig development results, not learned-rig TEST results. There is no standalone V3 evaluation-only CLI.
+
+After each completed rollout and optimization, accounting/transition flush precedes paired save and payload-hash verification; optional development evaluation comes **after** that checkpoint. The pair retains policy/optimizer, PM/optimizer/scheduler, FIFO/order, provider scene RNG, observation/cameras/counters and source/configuration identity. A DEV failure leaves a valid checkpoint inside an `INCOMPLETE` run, records failure and attempts both logger/environment cleanup. No successful summary or automatic DEV retry is produced. Success is published only after mandatory cleanup succeeds.
+
+Resume from a verified complete pair in a fresh output, including when its parent run is incomplete. Preserve the original source, scene specification, donor, device, BN mode and scheduler horizon; historical source fingerprints are not bypassed. A native crash mid-rollout does not create a checkpoint. At terminal 5004 a valid pair may have missing final DEV metrics; there is no evaluation-only recovery command.
+
+```bash
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-long-resume "$BASE/continue36-settings.json" \
+  --original-settings "$BASE/smoke18-settings.json" \
+  --resume-checkpoint "$BASE/smoke18/checkpoint-00000018" \
+  --output "$BASE/continue36" --stop-timesteps 36
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --run-settings "$BASE/continue36-settings.json" --verify-restore
+# Separately launch after reviewing the offline restore receipt and simulator readiness.
+"$PY" -B -u -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --run-settings "$BASE/continue36-settings.json" --execute
+```
+
+Software-state restoration does not serialize live CARLA physics or guarantee pixel-identical recapture. Do not use current source to resume a historical source-pinned pair without its matching deployment.
+
+### Monitoring and evidence
+
+```bash
+RUN="$BASE/smoke18" # use "$BASE/continue36" for continuation
+ tail -n 1 "$RUN/progress.jsonl" | python -m json.tool
+ test ! -f "$RUN/rollouts.jsonl" || tail -n 1 "$RUN/rollouts.jsonl" | python -m json.tool
+ test ! -f "$RUN/analysis.jsonl" || tail -n 1 "$RUN/analysis.jsonl" | python -m json.tool
+ test ! -e "$RUN/INCOMPLETE" && python -m json.tool "$RUN/summary.json"
+```
+
+Progress records actual rigs, sampled normalized gates (not placement probabilities), fresh scene/target hashes, prefit reward, FIFO fitting losses and scheduler counts. Rollouts add PPO KL/clipping/entropy and timing. Postfit TRAIN IoU and development references use different inputs/rigs and are not a matched generalization contrast.
+
+| Recorded local evidence (ignored archive) | Outcome and limitation |
+| --- | --- |
+| `outputs/archive/runs/camera_design/mucar_v3_two_capture.57rqigfb/` | Two valid different targets; fixed rig, synchronized RGB; different ego locations as well as NPCs |
+| `outputs/archive/runs/diagnostics/v3-spawn-admission.ern96q5b/` |24/24 admitted,15NPCs each,24 distinct targets; diagnostic limit12, observed maximum2 |
+| `outputs/archive/runs/camera_design/mucar_v3_ppo18.0d2orbsz/` | Failed at ego spawn during decision15;14 decisions/22PM updates, no rollout checkpoint |
+| `outputs/archive/runs/camera_design/mucar_v3_ppo18_retry.jww7zp26/` | Normal-BN PPO18:15 fresh scenes,30PM updates, final rigs3/3/3; fixed-six DEV IoU@.4 .1294→.1364 |
+| `outputs/archive/runs/camera_design/mucar_v3_ppo36_recovery.cMt2V9Qb/` | Normal-BN continuation:7 new scenes,14PM updates; cumulative22 scenes/44PM; final rigs1/0/5; within-run fixed-six DEV .1341→.1260 |
+| `outputs/archive/runs/diagnostics/v3-frozen-bn-offline-20261213/` |12 saved TRAIN observations/24 updates per arm; six saved DEV scenes: normal .1212 vs frozen .1566 fixed-six IoU@.4; offline ablation, not live PPO or TEST |
+
+Earlier private-TM-cache and ego-clearance failures remain in the archive. Simulation acquisition/collision recovery passed live checks; cleanup success reporting and checkpoint-before-DEV ordering passed CPU regressions. Long V3 training, SCC CUDA, selected-rig TEST, multi-task V3 PPO and long-run frozen-BN superiority remain unestablished.
+
+## Verification
+
+Run these offline checks from the repository root after setup. They use synthetic CPU fixtures, not CARLA or research training:
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  python -B -m unittest tests.pipeline.test_fresh_experiment tests.pipeline.test_checkpoint -v
+```
+
+The checkpoint-order correction passed 18 focused tests. Full CPU discovery recorded 580 passes, one GPU-reservation skip and two existing historical additional-5k protocol-hash errors (583 total). Those guards remain strict; do not modify historical manifests to make current acquisition source match an old protocol.
+
+## Historical protocols and procedures
+
+The following procedures are retained for historical inspection and separately prepared reproductions. They are not prerequisites for V3. Saved settings can contain original absolute paths; use matching archived source/provenance for old checkpoints.
+
+<details>
+<summary>Historical shared-panel implementation and usage</summary>
 
 ## Workflow
 
-Each nonempty-rig step runs DV capture → TRAIN capture → frozen DV score and reward → TRAIN fitting with all three losses → transition.
+In the historical panel profiles, each nonempty-rig step runs DV capture → TRAIN capture → frozen DV score and reward → TRAIN fitting with all three losses → transition.
 PPO updates after a rollout, PM state persists across episodes, and an empty rig skips capture and fitting.
 
 ## Usage
@@ -104,6 +210,12 @@ Adding `--execute` runs only the declared chunks against the allocated server. E
 The separate vehicle-only command is `python -B -m av_rig_design.pipeline.vehicle_baseline av_rig_design/configs/vehicle_baseline_224x400.yaml`, which starts live capture and learning. Its fresh-run profile stores config, monitor, policy and optional figures together, but it is not the shared three-task runner or a held-out TEST comparison.
 
 No final optimized-rig selection, equal-adaptation comparison or TEST result is produced by the bounded runner. See the [environment tests](../../tests/pipeline/test_environment.py), [runner tests](../../tests/pipeline/test_experiment.py) and [output conventions](../../docs/output_conventions.md).
+
+
+</details>
+
+<details>
+<summary>Historical six-layout vehicle smoke and completed recovery</summary>
 
 ## Vehicle-only diverse-layout smoke
 
@@ -186,7 +298,7 @@ tail -n 1 "$BASE/smoke18/progress.jsonl" | python3 -m json.tool
 test ! -f "$BASE/smoke18/INCOMPLETE" && python3 -m json.tool "$BASE/smoke18/summary.json"
 ```
 
-Completion requires 18 decisions, ten PPO optimization epochs / 30 action-head optimizer steps, all six distinct TRAIN masks actually used, actual PM update counts, camera-count/placement logs, final fixed-six design-validation vehicle IoU, paired checkpoint checksums and successful cleanup. `checkpoint-00000018/` contains the policy and native PM/optimizer/scheduler state. Design-validation is selection data, not independent final TEST. The `vehicle_bank_20261207_084145/smoke18` run completed manually with 78 PM updates; its first PPO optimization reported approximate KL 0.379 and clip fraction 47.2%. The updated policy's placement behavior remains unobserved until the continuation runs.
+Completion requires 18 decisions, ten PPO optimization epochs / 30 action-head optimizer steps, all six distinct TRAIN masks actually used, actual PM update counts, camera-count/placement logs, final fixed-six design-validation vehicle IoU, paired checkpoint checksums and successful cleanup. `checkpoint-00000018/` contains the policy and native PM/optimizer/scheduler state. Design-validation is selection data, not independent final TEST. The `vehicle_bank_20261207_084145/smoke18` run completed manually with 78 PM updates; its first PPO optimization reported approximate KL 0.379 and clip fraction 47.2%. The completed continuation below records placement behavior after that first optimization.
 
 ### Decision 19–36 continuation from the completed bank smoke
 
@@ -229,3 +341,180 @@ RECORDED=outputs/archive/runs/camera_design/vehicle_bank_20261207_084145/continu
 tail -n 1 "$RECORDED/progress.jsonl" | python3 -m json.tool
 test ! -e "$RECORDED/INCOMPLETE" && python3 -m json.tool "$RECORDED/summary.json"
 ```
+
+
+
+</details>
+
+<details>
+<summary>Historical shared-panel architecture (not V3 reward flow)</summary>
+
+<!-- BEGIN EC518 ARCHITECTURE -->
+```mermaid
+%% Canonical README diagram. Run python docs/update_architecture.py --write after editing.
+flowchart TB
+    SIM["CARLA scenes and labels"]
+    DATA["Dataset collection<br/>saved TRAIN / VAL / TEST"]
+    STAGES["Supervised training<br/>Stage 1 vehicle CVT → Stage 2 three-task PM"]
+    PM["PM inference<br/>RGB + calibration → vehicle / lane / signal"]
+    CD["Camera Designer<br/>camera rig actions"]
+    LOOP["Shared execution<br/>separate DV then TRAIN captures"]
+    SCORE["Frozen DV scoring<br/>vehicle / signal / joint reward"]
+    FIT["TRAIN-only PM updates<br/>all three supervised losses"]
+    PPO["PPO policy updates<br/>after a completed rollout"]
+    EVAL["Held-fixed DV comparisons<br/>fixed / random / supplied rigs"]
+    FINAL["Common-initializer adaptation → TEST<br/>pending research workflow"]
+
+    SIM --> DATA
+    DATA -->|TRAIN only| STAGES
+    STAGES -->|initial weights| PM
+    CD -->|rig| LOOP
+    LOOP -->|apply rig and capture| SIM
+    SIM -->|RGB, calibration and separate targets| LOOP
+    LOOP -->|DV RGB and calibration| PM
+    PM -->|DV predictions| SCORE
+    LOOP -->|DV targets| SCORE
+    SCORE -->|reward, then fit| FIT
+    LOOP -->|TRAIN inputs and targets| FIT
+    FIT -->|updated PM weights| PM
+    FIT -->|rewarded transitions| PPO
+    PPO -->|updated policy| CD
+    LOOP -->|next DV RGB + calibration| CD
+    PM -->|frozen predictions| EVAL
+    EVAL -. selected rig .-> FINAL
+    STAGES -. common initializer .-> FINAL
+    DATA -. held-out TEST .-> FINAL
+
+    classDef default fill:#edf0f3,stroke:#8a929b,color:#35404c
+    classDef focus fill:#173e68,stroke:#0d2947,color:#ffffff
+    classDef pending fill:#edf0f3,stroke:#8a929b,color:#35404c,stroke-dasharray:5 4
+    class FINAL pending
+    class LOOP focus
+```
+<!-- END EC518 ARCHITECTURE -->
+</details>
+
+### Proposed SCC handoff and research comparisons
+
+Do not submit the historical `scc_vehicle_bank_long.sh` unchanged for V3: its finite-bank validation/recovery assumptions belong to the historical protocol. After reviewing live capture, smoke and decision 36 receipts:
+
+1. Freeze the reviewed V3 source in a new, separately hashed deployment. Include the vendored PPO/CVT, corrected rasterizer, calibration assets, profile and byte-identical scene JSON. Transfer only necessary source, donor, verified development bank and paired V3 checkpoint; use the existing SCC environment after import verification. Never overwrite the prior deployment or SCC job9143720.
+2. Prepare SCC settings with CUDA from their first smoke. Device identity is part of checkpoint provenance: a local CPU checkpoint cannot silently become a CUDA resume. Perform a separate SCC CUDA 18 → CUDA 36 qualification from the same donor, with the same source, scene specification and full scheduler horizon. Preserve two exclusive worlds at TRAIN2070/development2080 and TRAIN Traffic Manager8070 with matching maps and GPU/Vulkan assignment. Restore qualification happens inside its allocated GPU job before RPC.
+3. Prepare a cumulative5004 stop from the verified V3 checkpoint, keeping18-decision chunks, fixed10,008 PM horizon and 108-decision analyses. The generic shared experiment CLI performs the bounded run; the prepared `scripts/scc_mucar_v3.sh` owns two servers and requires separate scheduler qualification before production. No V3 cluster job or deployment is claimed ready from CPU tests alone.
+4. Use measured live capture/rollout/update/reference timings to estimate wall time and memory. No estimate is inferred from the old fixed-bank throughput. Preserve incomplete receipts and paired checkpoints; only complete rollout checkpoints support recovery.
+
+A remains the archived 60-layout vehicle protocol. B is the implemented fresh-scene vehicle control. C is the planned multi-task-capable vehicle-reward control, and D the planned vehicle+lane reward. C/D must share supervised objectives, initialization and adaptation budget, varying reward only; valid-cell lane masks and task admission remain required. Signal PPO is excluded here.
+
+For final camera comparisons, preserve the actual selected rig separately from fixed references. Prepare several seeded random rigs with its camera count, hold each rig fixed on matched independent scenes, and report all samples; random-search selection is a different comparison. Record a nuScenes rig separately with its calibration provenance rather than relabeling the existing mixed fixed-six reference. Equal-adaptation budgets from a common TRAIN-only initializer and untouched TEST are still required before final camera-quality claims.
+
+V3 is not an exact DISeR published-result reproduction. It uses the local donor, corrected coordinates/synchronization, explicit scoring mode, a corrected mean FIFO loss, disjoint whole-map splits, one worker and an EC518 AdamW/OneCycle schedule. The paper describes 18/6/10 with two workers; the released active script instead uses 2/2 with two workers. Its buffer appends observations despite the supplement's “episodes” wording, and its final-example-only loss defect is intentionally not reproduced. The bank-to-V3 change also alters reward source, next observation and fitting schedule; it does not isolate scene diversity. A later ablation should hold those components constant and vary only finite versus fresh scene sampling.
+
+
+The prepared SCC wrapper checks source and cache hashes, the assigned L40S/Vulkan device, fresh outputs and bounded settings before starting its two owned servers. It probes rendered RGB, runs the requested bound, verifies the paired checkpoint and writes `job-$JOB_ID/passed.json`. It accepts18 from the donor,36 from18, or5004 from a completed boundary of at least36. It does not launch a subsequent job or retry a failure. Shell syntax is checked; live SCC execution is unverified.
+
+**Proposed deployment commands — only after source review and a separately authorized commit.** These commands transfer a fresh source snapshot, not historical datasets/checkpoints. The clean-tree requirement prevents omitting the new untracked V3 modules from `git archive`.
+
+```bash
+# bu-desktop; do not run until the V3 source commit is approved and complete.
+cd /home/jungjae/project/ec518_project
+(
+  set -e
+  test -z "$(git status --porcelain)"
+  test "$(git branch --show-current)" = mucar_v3
+  STAMP=$(date +%Y%m%d_%H%M%S)
+  SNAPSHOT="$PWD/outputs/archive/deployments/mucar_v3_$STAMP"
+  REMOTE="/projectnb/rlvn/projects/jungjae/ec518/experiments/mucar_v3_$STAMP"
+  mkdir -p "$SNAPSHOT/source" "$SNAPSHOT/inputs"
+  git archive HEAD | tar -x -C "$SNAPSHOT/source"
+  cp "$BASE/scene.json" "$SNAPSHOT/inputs/scene.json"
+  python3 - "$SNAPSHOT/source" <<'PYHASH'
+import hashlib,sys
+from pathlib import Path
+root=Path(sys.argv[1])
+paths=sorted(p for p in root.rglob('*') if p.is_file() and not p.is_symlink()
+             and p != root/'SOURCE_SHA256SUMS')
+with (root/'SOURCE_SHA256SUMS').open('w') as out:
+    for path in paths:
+        out.write(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+str(path.relative_to(root))+'\n')
+PYHASH
+  (cd "$SNAPSHOT/source" && sha256sum --quiet -c SOURCE_SHA256SUMS)
+  ssh jungjae@scc1.bu.edu "mkdir '$REMOTE' '$REMOTE/source' '$REMOTE/inputs'"
+  rsync -av --partial "$SNAPSHOT/source/" "jungjae@scc1.bu.edu:$REMOTE/source/"
+  rsync -av --partial "$SNAPSHOT/inputs/" "jungjae@scc1.bu.edu:$REMOTE/inputs/"
+  printf 'SCC deployment: %s\n' "$REMOTE"
+)
+```
+
+On SCC set `DEPLOY_ROOT` to that printed directory. This reuses existing SCC donor, bank, CARLA and cache **read-only**. Preparation verifies the exact donor and development payloads, and stops if the historical inputs are missing.
+
+```bash
+# SCC login terminal: prepare only, then inspect settings.
+PROJECT=/projectnb/rlvn/projects/jungjae/ec518
+DEPLOY_ROOT=/absolute/path/printed/by/the/transfer
+OLD="$PROJECT/experiments/20261207_vehicle_bank_long5004"
+export EC518_DEPLOY="$DEPLOY_ROOT/source"
+export EC518_PYTHON="$PROJECT/envs/ppo-vehicle-lane/bin/python"
+export EC518_CARLA_ROOT="$PROJECT/experiments/20261205_ppo_vehicle_lane_504/assets/carla"
+export EC518_OUTPUT_ROOT="$PROJECT/outputs/$(basename "$DEPLOY_ROOT")"
+export EC518_TORCH_HOME="$OLD/.cache/torch"
+export EC518_VULKAN_SELECTOR="$EC518_DEPLOY/external/select_carla_vulkan_gpu.py"
+mkdir -p "$EC518_OUTPUT_ROOT"
+cd "$EC518_DEPLOY"
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
+export TORCH_HOME="$EC518_TORCH_HOME"
+PROFILE=av_rig_design/configs/mucar_v3_vehicle.yaml
+(cd "$EC518_DEPLOY" && sha256sum --quiet -c SOURCE_SHA256SUMS)
+export EC518_SETTINGS="$EC518_OUTPUT_ROOT/smoke18-settings.json"
+"$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-settings "$EC518_SETTINGS" --scene-config "$DEPLOY_ROOT/inputs/scene.json" \
+  --bank "$OLD/bank/manifest.json" --checkpoint "$OLD/assets/stage1.ckpt" \
+  --output "$EC518_OUTPUT_ROOT/smoke18" --device cuda --stop-timesteps 18 --validation-port 2080
+"$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" --run-settings "$EC518_SETTINGS"
+
+# MANUAL SUBMISSION ONLY, after review. No job is submitted by preparation.
+VARS=EC518_DEPLOY,EC518_PYTHON,EC518_CARLA_ROOT,EC518_SETTINGS,EC518_OUTPUT_ROOT,EC518_TORCH_HOME,EC518_VULKAN_SELECTOR
+qsub -terse -P rlvn -pe omp 8 \
+  -l gpus=1,gpu_type=L40S,gpu_memory=48G,h_rt=06:00:00,mem_per_core=8G \
+  -o "$EC518_OUTPUT_ROOT" -v "$VARS" "$EC518_DEPLOY/scripts/scc_mucar_v3.sh"
+```
+
+After verifying that job's scheduler exit and `passed.json`, prepare36 and manually submit the same command with `EC518_SETTINGS` changed. After CUDA 36 passes, prepare5004 in the same way and submit only after choosing wall time from the measured smoke costs:
+
+```bash
+# Prepare CUDA 18 -> CUDA 36. Submit separately only after review.
+"$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-long-resume "$EC518_OUTPUT_ROOT/continue36-settings.json" \
+  --original-settings "$EC518_OUTPUT_ROOT/smoke18-settings.json" \
+  --resume-checkpoint "$EC518_OUTPUT_ROOT/smoke18/checkpoint-00000018" \
+  --output "$EC518_OUTPUT_ROOT/continue36" --stop-timesteps 36
+export EC518_SETTINGS="$EC518_OUTPUT_ROOT/continue36-settings.json"
+
+# Prepare CUDA 36 -> CUDA 5004 only after the separate36 job passes.
+"$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-long-resume "$EC518_OUTPUT_ROOT/full5004-settings.json" \
+  --original-settings "$EC518_OUTPUT_ROOT/continue36-settings.json" \
+  --resume-checkpoint "$EC518_OUTPUT_ROOT/continue36/checkpoint-00000036" \
+  --output "$EC518_OUTPUT_ROOT/full5004" --stop-timesteps 5004
+export EC518_SETTINGS="$EC518_OUTPUT_ROOT/full5004-settings.json"
+```
+
+The future final-comparison plan is also preparation only. Supply two reviewed JSON documents, each with `rig` (native `[x,y,z,pitch,yaw,FoV]` rows) and nonempty `provenance`: the actually selected policy rig and the independently sourced nuScenes rig. The plan records three random rigs matched to the selected camera count, fixed references and unresolved common-initialization/equal-adaptation/TEST requirements without rendering:
+
+```bash
+"$PY" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-comparison-plan "$BASE/final-comparison-plan.json" \
+  --selected-rig /absolute/path/to/reviewed-selected-rig.json \
+  --nuscenes-rig /absolute/path/to/reviewed-nuscenes-rig.json
+```
+
+Profiles [`mucar_v3_vehicle.yaml`](../configs/mucar_v3_vehicle.yaml), [`mucar_v3_c_unvalidated.yaml`](../configs/mucar_v3_c_unvalidated.yaml) and [`mucar_v3_d_unvalidated.yaml`](../configs/mucar_v3_d_unvalidated.yaml) separate B/C/D. The C/D coefficients are provisional; both profiles are deliberately rejected by execution admission. They preserve multi-task loss/reward separation and identify missing synchronized task labels. They are not validated experiments.
+
+## Related documentation
+
+- [Project setup and primary workflow](../../README.md)
+- [Camera actions and policy features](../camera_design/README.md)
+- [Perception training](../perception/README.md)
+- [Simulation contracts](../simulation/README.md)
+- [Evaluation scope](../evaluation/README.md)
+- [Historical long-bank SCC run](../../docs/vehicle_bank_long_scc.md)
+- [Chronological research results](../../outputs/README.md)

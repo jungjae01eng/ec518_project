@@ -3,10 +3,10 @@
 Run these commands from the repository root with the project environment activated.
 
 ```bash
-OMP_NUM_THREADS=2 python -B -m unittest discover -s tests -v
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 python -B -m unittest discover -s tests -v
 ```
 
-The default suite uses CPU fixtures, temporary files and harmless local child processes. It does not need a running CARLA server. Install the pinned project dependencies and CARLA Python client first; policy import checks also need the EfficientNet weights described in the [main setup guide](../README.md). Set `TORCH_HOME` to the existing cache when needed. CUDA operator checks are skipped unless `EC518_RUN_CUDA_TESTS=1`; reserve a GPU window before opting in.
+The default suite uses CPU fixtures, temporary files and harmless local child processes. The latest V3 CPU run (2026-12-13) executed 583 tests: 580 passed, one GPU test skipped, and two historical additional5k launcher tests errored on their frozen source-protocol hash gate. These guards remain intentional; use the historical pinned deployment for that collection rather than replacing its hashes. The 18 focused V3 runner/checkpoint tests passed. It does not need a running CARLA server. Install the pinned project dependencies and CARLA Python client first; policy import checks also need the EfficientNet weights described in the [main setup guide](../README.md). Set `TORCH_HOME` to the existing cache when needed. CUDA operator checks are skipped unless `EC518_RUN_CUDA_TESTS=1`; reserve a GPU window before opting in.
 
 | Location | Responsibility |
 | --- | --- |
@@ -22,8 +22,8 @@ The default suite uses CPU fixtures, temporary files and harmless local child pr
 Run a category or select a filename without changing the complete-suite command:
 
 ```bash
-OMP_NUM_THREADS=2 python -B -m unittest discover -s tests/perception -t tests -v
-OMP_NUM_THREADS=2 python -B -m unittest discover -s tests -p test_native_training_resume.py -v
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 python -B -m unittest discover -s tests/perception -t tests -v
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 python -B -m unittest discover -s tests -p test_native_training_resume.py -v
 ```
 
 Each category has an `__init__.py` so Python 3.10 discovery descends into it. These import the shared test bootstrap, which keeps test category names ahead of the application's bundled import roots during discovery. Import shared helpers through `tests.fixtures`; do not import another test module or call another TestCase's setup. Use the shared checkout paths instead of assuming a test's directory depth. Keep helpers local when only one module needs them.

@@ -1,10 +1,14 @@
 # Evaluation
 
-## Purpose
+## Overview
 
 Score fixed, seeded-random and supplied rigs on matched design-validation scenes with a frozen PM. Reports compare the same camera count and protocol without fitting a model or choosing the best rig.
 
-## Architecture
+<details>
+<summary>Historical multi-task execution diagram</summary>
+
+This shared diagram describes the multi-task design-validation reward path; V3 scores fresh TRAIN captures for rewards and uses separate frozen development references.
+
 
 <!-- BEGIN EC518 ARCHITECTURE -->
 ```mermaid
@@ -50,6 +54,8 @@ flowchart TB
 ```
 <!-- END EC518 ARCHITECTURE -->
 
+</details>
+
 ## Files
 
 | File | Responsibility |
@@ -57,19 +63,24 @@ flowchart TB
 | [metrics.py](metrics.py) | Pooled vehicle/lane counts, eligible-signal accuracy and visibility summaries |
 | [references.py](references.py) | Reference rig sampling, frozen scoring and comparable report summaries |
 
-## Workflow
+## Implementation
 
 Sample each random rig once at the fixed rig's camera count, then score every declared rig on the same ordered DV scenes and camera-independent targets.
 Compare compatible reports and retain all random scores, since a random-reference average is not a best-of-random search result.
 
 ## Usage
 
-This package exposes Python APIs rather than a separate CLI. With a loaded PM, an admitted capture provider and the checkpoint's recorded SHA-256:
+**V3:** the [canonical runner](../pipeline/README.md#mucar-v3-fresh-scene-protocol) performs frozen fixed-one/fixed-six and three random-six development references before training and every 108 decisions or bounded stop. Paired checkpoints are saved before optional post-rollout evaluation. The nine pinned development layouts and compatible vehicle donor are external assets. Development does not enter V3 rewards or FIFO fitting, and its reference-rig scores are not learned-rig TEST scores. There is no standalone final learned-rig TEST CLI.
+
+**Native supervised evaluation:** the trainer records validation metrics during fitting. The inherited CVT `scripts/test.py` hard-codes `model-v1.ckpt` and uses the training loader; it is not the canonical held-out evaluation command. `scripts/evaluate_diser_val100.py` reproduces only the frozen4500 donor/final-checkpoint comparison on its pinned 100-scene cohort; it is not a general arbitrary-checkpoint evaluator.
+
+
+This package exposes Python APIs rather than a separate CLI. The following **source-checked API sketch** requires a loaded PM, an admitted provider, a valid fixed rig and the checkpoint’s SHA-256; its variables are supplied by the caller:
 
 ```python
 from av_rig_design.evaluation.references import reference_rigs, evaluate_rigs, compare_evaluations
 
-records = reference_rigs(fixed_rig, random_count=3, seed=20261115, single_cam=True)
+records = reference_rigs(fixed_rig, random_count=3, seed=20261115, single_cam=False)
 report = evaluate_rigs(perception, provider, records, {"sha256": checkpoint_sha256}, objective_label="joint")
 comparison = compare_evaluations([report])
 ```
@@ -91,6 +102,24 @@ Visibility describes signal-head surface evidence, not bulb-state legibility. Re
 An `equal_adaptation` regime only records a declared common initializer, TRAIN protocol, equal update budget and all three loss coefficients. Adaptation must happen outside this module, its evidence still needs review, and the final optimized-rig/equal-adaptation/held-out TEST comparison is pending.
 
 See the [evaluation tests](../../tests/evaluation/test_evaluation.py), [pipeline](../pipeline/README.md) and [project setup](../../README.md).
+
+## Verification
+
+Synthetic CPU checks validate metric, matching and frozen-state behavior without rendering:
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  python -B -m unittest tests.evaluation.test_evaluation tests.evaluation.test_camera_addition -v
+```
+
+## Related documentation
+
+[Pipeline and recovery](../pipeline/README.md) · [Perception](../perception/README.md) · [Dataset contracts](../../datasets/README.md) · [Diagnostic results](../../outputs/ppo_diagnostics/README.md).
+
+<details>
+<summary>Historical camera-addition and density/rig diagnostics</summary>
+
+These commands preserve source-pinned historical reproductions. They are **not runnable against the current V3 source** without the explicitly required original checkout and private artifacts. CLI options were source-checked; no capture or evaluation was launched during this documentation review.
 
 ## Recorded second-camera diagnostic
 
@@ -206,3 +235,5 @@ The pre-PPO Stage 2 and completed V2 model stay in evaluation mode with gradient
 Visibility uses semantic/depth points inside recorded vehicle boxes for confirmed visible objects; wholly out-of-frustum objects are nonvisible; unmatched in-view cases remain unknown. Reported strata are positive vehicle-footprint recall/counts, not per-cell visibility or precision over background. Original full-BEV metrics remain unchanged.
 
 **Completed experiment.** All 24 captures and 48 CPU model evaluations passed the frozen-state check. Across the four conditions, pooled vehicle IoU at threshold 0.4 ranged from 4.30% to 8.88% for pre-PPO Stage 2 and from 3.03% to 6.61% for V2. Density effects varied across arrangements. The original `smoke/complete.json` and `evaluation/complete.json` are in the private `outputs/archive/runs/diagnostics/20261207_distribution_shift_verified/` run. [Per-scene metrics](../../outputs/ppo_diagnostics/04-factorial-scenes.csv) · [Paired effects](../../outputs/ppo_diagnostics/04-factorial-contrasts.json)
+
+</details>

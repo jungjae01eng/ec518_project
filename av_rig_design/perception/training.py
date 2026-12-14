@@ -58,6 +58,53 @@ def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss
         model.eval()
 
 
+def supervised_fifo_update(model, cases, optimizer, scheduler=None, *, loss_coefficients=None,
+                           supervision='vehicle', batchnorm_mode='normal'):
+    """Take one equally weighted update over real, possibly different-camera cases.
+
+    Backpropagating each loss divided by the FIFO length avoids padding camera
+    views and retaining six large CVT computation graphs at once.
+    """
+    if supervision != 'vehicle' or loss_coefficients != dict(vehicle=1., lane=0., signal=0.):
+        raise ValueError('Fresh FIFO currently requires verified vehicle-only supervision')
+    if batchnorm_mode not in ('normal', 'frozen_running_stats'):
+        raise ValueError('Unknown BatchNorm adaptation mode')
+    if not 1 <= len(cases) <= 6:
+        raise ValueError('FIFO requires one to six genuine observations')
+    from av_rig_design.simulation.contracts import _tensor_case
+    from cross_view_transformer.losses import SigmoidFocalLoss
+    model.train()
+    if batchnorm_mode == 'frozen_running_stats':
+        # Keep affine weights trainable while using the donor running statistics.
+        # EfficientNet remains in train mode, so activation checkpointing is retained.
+        for module in model.modules():
+            if isinstance(module, torch.nn.modules.batchnorm._BatchNorm):
+                module.eval()
+    try:
+        optimizer.zero_grad(set_to_none=True)
+        losses = []
+        device = next(model.parameters()).device
+        # Each retained observation contributes exactly 1/N of the objective.
+        for case in cases:
+            inputs, targets = _tensor_case(case, device, supervision=supervision)
+            predictions = model(inputs)
+            loss = SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')(
+                predictions['bev'], targets['vehicle_bev'].float()).mean()
+            if not torch.isfinite(loss):
+                raise FloatingPointError('Nonfinite FIFO perception loss')
+            (loss / len(cases)).backward()
+            losses.append(float(loss.detach()))
+        if any(p.grad is not None and not torch.isfinite(p.grad).all() for p in model.parameters()):
+            raise FloatingPointError('Nonfinite FIFO perception gradient')
+        optimizer.step()
+        if scheduler is not None:
+            scheduler.step()
+        return dict(loss=sum(losses) / len(losses), per_sample=dict(vehicle=losses),
+                    observations=len(cases))
+    finally:
+        model.eval()
+
+
 def _scheduler_snapshot(scheduler):
     """Store legacy bound methods as names, without copying their optimizer owner."""
     if scheduler is None:

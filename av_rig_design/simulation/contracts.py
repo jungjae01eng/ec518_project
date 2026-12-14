@@ -25,6 +25,14 @@ def _partition_key(metadata):
     if (not isinstance(fingerprint, str) or not fingerprint
             or not isinstance(junction, Integral) or isinstance(junction, bool)):
         raise ValueError('Capture needs a map fingerprint and integer junction identity')
+    if metadata.get('fresh_scene_protocol') == 'mucar_v3_fresh_v1':
+        # V3 partitions entire maps. Preserve the measured junction separately.
+        name = metadata.get('map_name')
+        if (not isinstance(name, str) or not name or '/' in name
+                or len(fingerprint) != 64
+                or any(char not in '0123456789abcdef' for char in fingerprint)):
+            raise ValueError('Fresh capture requires actual map name and OpenDRIVE hash')
+        return 'whole-map:' + name, -1
     return fingerprint, int(junction)
 
 
@@ -188,14 +196,15 @@ def validate_capture_case(case, role, partitions, provider_kind, requested_rig, 
             raise ValueError('Invalid shared-grid ' + key)
     if vehicle_only:
         # A vehicle-only bank declares unsupported auxiliary tasks, never absence.
-        digest = metadata.get('bank_manifest_sha256')
+        fresh = metadata.get('fresh_scene_protocol') == 'mucar_v3_fresh_v1'
+        digest = metadata.get('capture_configuration_sha256' if fresh else 'bank_manifest_sha256')
         if (metadata.get('task_scope') != 'vehicle_only'
                 or metadata.get('vehicle_target_scope') != 'npc_only'
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(value not in '0123456789abcdef' for value in digest)
                 or not isinstance(metadata.get('layout_id'), str) or not metadata['layout_id']
                 or not isinstance(metadata.get('scene_signature'), str) or not metadata['scene_signature']):
-            raise ValueError('Vehicle-only capture requires its verified NPC-only bank identity')
+            raise ValueError('Vehicle-only capture requires its verified NPC-only acquisition identity')
     else:
         if _array(targets['lane_valid']).dtype != bool:
             raise ValueError('Lane validity must be boolean')

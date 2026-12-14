@@ -11,6 +11,8 @@ The table follows the project's experimental sequence. Several investigations ra
 | 5 · Why the original PPO run favored one camera | [Matched camera and perception diagnostics](ppo_diagnostics/README.md) | Second-camera counterfactuals, vehicle layout memorization, checkpoint lineage, and density/rig comparisons. |
 | 6 · Corrected vehicle-only PPO | [36-decision development run](vehicle_bank/01-smoke36/README.md) → [SCC preflights](vehicle_bank/README.md) → [5,004 decisions · SCC 9143720](vehicle_bank/scc-job-9143720/README.md) | Diverse training layouts, recovered checkpoints, physical camera placements and fixed-rig IoU. This run used the V1 vehicle donor. |
 
+V3 fresh-scene work follows these finite-bank results. Its [protocol, completed CPU PPO18/PPO36 validation and offline BN comparison](../av_rig_design/pipeline/README.md#mucar-v3-fresh-scene-protocol) are documented separately; raw evidence remains in the ignored archive. There is no completed long V3 run or selected-rig TEST result.
+
 The two 5,004-decision runs answer different questions. Cite the [V1 PPO](mucar_v1/05-ppo/README.md) results for the one-camera behavior and the [vehicle-bank PPO](vehicle_bank/scc-job-9143720/README.md) results for the corrected vehicle-only protocol. The fixed-rig development scores and PPO rewards have different camera conditions. No untouched TEST score is claimed here.
 
 ## Finding the underlying artifacts on bu-desktop

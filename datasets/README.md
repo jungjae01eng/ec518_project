@@ -1,10 +1,10 @@
 # Datasets
 
-One sample is one synchronized scene and its complete rig of **1–6 RGB images**. Sample counts and image counts differ. Dataset payloads are local or downloaded; this guide and the linked release cards are versioned with the source.
+One sample is one synchronized scene and its complete rig of **1–6 RGB images**. Sample counts and image counts differ. **No dataset payloads, model weights or V3 development captures are included in a fresh Git clone.** Obtain the recorded artifacts separately; this guide, configurations and release cards are versioned with the source.
 
-## Available data
+## Dataset inventory
 
-The date prefix identifies the collection or subset. The count in the name refers to TRAIN records. `diser` identifies vehicle-only pretraining data. `multitask` identifies vehicle BEV, lane markings and governing-signal annotations.
+The table records historical dataset identities and configured/completed counts; it is not a claim that every directory exists on the current workstation or a public download service. Local availability must be checked before use. The date prefix identifies the collection or subset. The count in the name refers to TRAIN records. `diser` identifies vehicle-only pretraining data. `multitask` identifies vehicle BEV, lane markings and governing-signal annotations.
 
 | Name under `datasets/` | TRAIN / VAL / TEST | Purpose |
 | --- | --- | --- |
@@ -30,6 +30,39 @@ The original pilot and pilots v3–v5 were retired after their development check
 
 The variable-camera Stage 1/2 production profiles require all 25,000 TRAIN, 1,500 VAL and 1,500 TEST records. Use `20261115_multitask_pretrain_25k` for these profiles. The vehicle-only baseline and fixed-six reconstruction have separate training configurations.
 
+## Required V3 artifacts
+
+V3 fresh TRAIN captures are generated online; it does **not** require regenerating the historical 25k dataset or replaying the 60-layout TRAIN bank. It does require the verified vehicle Stage 1 donor, cached EfficientNet constructor weights and the existing development-bank package. These private experiment artifacts must be obtained from the project owners; no public download is claimed.
+
+| Artifact | Required identity/use |
+| --- | --- |
+| Vehicle Stage 1 donor | SHA-256 `6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676`; used separately for PM and policy encoder initialization |
+| Development-bank `manifest.json` | SHA-256 `de37a124708c28d8a59ee5559f3357ab692918a8f0e809122c3daa60114a4e3d`; retain completion receipt and referenced NPZ paths |
+| Nine `analysis_validation` payloads | Existing Town05 development reference layouts; never FIFO training inputs |
+| EfficientNet-B4 constructor weights | `$TORCH_HOME/hub/checkpoints/efficientnet-b4-6ed6700e.pth` |
+| Official nuScenes CVT donor | Only for workflows requesting it; [download identity](../assets/checkpoints/cvt_nuscenes_vehicles_50k.json), distinct from the V3 Stage 1 donor |
+
+The local handoff convention is:
+
+```text
+outputs/archive/deployments/vehicle_bank_long5004/assets/stage1.ckpt
+outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank/
+    manifest.json
+    complete.json
+    vehicle-analysis_validation-*.npz
+```
+
+Use explicit paths in settings preparation if artifacts are stored elsewhere. Preserve manifest-relative paths and original bytes. The [V3 pipeline guide](../av_rig_design/pipeline/README.md#mucar-v3-fresh-scene-protocol) checks the selected donor, bank and payload hashes during offline admission. Shell checksum checks from the repository root are:
+
+```bash
+DONOR="$PWD/outputs/archive/deployments/vehicle_bank_long5004/assets/stage1.ckpt"
+BANK="$PWD/outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank/manifest.json"
+printf '%s  %s\n' 6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676 "$DONOR" | sha256sum -c -
+printf '%s  %s\n' de37a124708c28d8a59ee5559f3357ab692918a8f0e809122c3daa60114a4e3d "$BANK" | sha256sum -c -
+```
+
+Fresh V3 reserves Town01_Opt for TEST; this differs from the historical variable-camera dataset's Town04_Opt TEST split. Neither a data split's existence nor development-reference scoring establishes final selected-rig TEST performance.
+
 ## Structure and labels
 
 Each available split has `manifest.json` and NPZ samples. Always follow each manifest row's `path`: raw collections and sharded publication views can use different layouts. Load NPZ with `allow_pickle=False`.
@@ -49,7 +82,7 @@ PM prediction inputs are **RGB and calibration only**. Boxes, semantic/depth ann
 
 ## Collect, resume and verify
 
-Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md#collect-and-verify-data) provides the environment, ports and options.
+Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md) provides the environment, ports and options.
 
 Resume from the original raw dataset root, never a prepared release or download. Existing sample bytes, deterministic identities and recovery counters must remain intact. Status is read-only. Stop collection before verifying. The variable-camera verifier writes reports and returns a nonzero exit for a valid partial dataset. The six-camera verifier can check a partial split against its published trial receipts.
 
@@ -72,7 +105,7 @@ with np.load(path, allow_pickle=False) as sample:
 PYLOAD
 ```
 
-See the [Stage 1/2 commands](../README.md#train-stage-1-and-stage-2) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
+See the [Stage 1/2 commands](../av_rig_design/perception/README.md#usage) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
 
 ## Prepare and publish a release
 
@@ -96,12 +129,7 @@ Prepared NPZs are hardlinks: **never edit or chmod them**, since they share the 
 
 Upload manually using an authenticated `hf` CLI in a separate upload environment. Keep initial sharing private while redistribution review is pending; no public dataset license is assigned by these cards. Choose the repository, then pin the uploaded commit when downloading. See the [official CLI instructions](https://huggingface.co/docs/huggingface_hub/guides/cli).
 
-```bash
-REPO=YOUR_ACCOUNT/YOUR_DATASET
-hf repos create "$REPO" --repo-type dataset --private
-hf upload "$REPO" "$RELEASE" --repo-type dataset
-hf download "$REPO" --repo-type dataset --revision YOUR_COMMIT --local-dir /YOUR/FRESH/DOWNLOAD
-```
+The Hub CLI is not part of the pinned CARLA runtime. Follow the linked CLI documentation in a separate upload environment; account setup, remote upload and download remain manual and unverified here.
 
 Verify the fresh download against `release.json`, including payloads, original/published manifests, copied provenance and the card:
 
@@ -129,3 +157,7 @@ PYVERIFY
 ```
 
 Also load representative downloaded samples before claiming remote integrity. Upload/download verification has not been performed by this documentation cleanup. NPZ is retained for training compatibility; automatic Dataset Viewer support is not promised.
+
+## Verification scope and related documentation
+
+The shell/Python examples are source-checked; the release CLI help and local donor/manifest checksums passed during this cleanup. No datasets were collected, copied, uploaded or altered. The sample checker is read-only. Release preparation writes a new publication tree and must be launched deliberately. [Collection guide](../av_rig_design/data_collection/README.md) · [Perception](../av_rig_design/perception/README.md) · [Evaluation](../av_rig_design/evaluation/README.md) · [Output archive conventions](../outputs/README.md).

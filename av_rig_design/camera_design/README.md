@@ -1,10 +1,81 @@
-# Camera design
+# PPO camera designer
 
-## Purpose
+## Overview
 
-Define camera choices and rewards, build PPO policy features, and save paired PPO and perception state. The PPO algorithm itself stays in the vendored [Stable Baselines implementation](../stablebaselines3/ppo/ppo.py).
+The camera designer proposes a physical camera rig through sequential PPO actions. This package owns action bounds, rewards, calibrated policy features and paired checkpoint adapters; the PPO algorithm stays in the vendored [Stable Baselines implementation](../stablebaselines3/ppo/ppo.py). Use the [pipeline runner](../pipeline/README.md#mucar-v3-fresh-scene-protocol) for execution.
 
-## Architecture
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| [space.py](space.py) | Native A/B action bounds and physical rig validation |
+| [rewards.py](rewards.py) | Vehicle, lane, signal and joint reward calculations |
+| [policy_features.py](policy_features.py) | CVT RGB/calibration encoder for PPO observations |
+| [ppo.py](ppo.py) | Complete-rollout chunks and paired policy/PM checkpoints; retained baseline callback |
+
+## Implementation
+
+### Camera actions and rewards
+
+Actions are clipped to `[-1,1]` and mapped linearly to physical bounds. The placement component maps to `[0,1]`: greater than0.5 adds a camera, equivalent to a **strictly positive normalized gate**. Other gate values skip placement. Six decisions permit at most six cameras, including zero-camera episodes. Pose/FoV components of a skipped action do not add a camera.
+
+| Property | Experiment A | Experiment B |
+| --- | --- | --- |
+| Action order | placement, z, pitch, FoV | placement, x, y, z, pitch, yaw, FoV |
+| Decisions per episode in the EC518 shared runner | 1 | 6 |
+| Camera capacity | 1 | 6 |
+| x / y, metres | fixed `1.72200568478` / `-0.00475453292289` | `±2.090605` / `±0.997059` |
+| z, metres | `0.99491291905` to `1.99491291905` | `1.385296` to `1.885296` |
+| Pitch / yaw, degrees | `±20` / fixed `0` | `±20` / `±180` |
+| FoV / roll, degrees | `50` to `120` / fixed `0` | `50` to `120` / fixed `0` |
+
+| Objective | Reward |
+| --- | --- |
+| `vehicle` | Pooled vehicle IoU |
+| `lane` | Pooled lane-paint IoU on known cells |
+| `signal` | Correct eligible governing signals / all eligible governing signals |
+| `joint` | `w_vehicle * vehicle_IoU + w_signal * signal_accuracy + w_lane * lane_IoU`, with no automatic weight normalization |
+
+V3 uses ExperimentB's action domain and vehicle IoU alone. Its reward is the current fresh TRAIN capture scored before PM fitting; development references never supply PPO reward. Historical shared-panel profiles use design-validation rewards and retain all three PM losses. Reward weights and supervised-loss coefficients are separate controls; multi-task V3 profiles are not execution-qualified.
+
+### Policy features and checkpoints
+
+`BEVFeatureExtractor` consumes ordered RGB plus matching intrinsics/extrinsics and the actual camera count. Mixed-count minibatches are grouped by real views so padded views never enter CVT; empty rigs produce zero features. The policy owns its encoder separately from the PM, including BatchNorm buffers. Ground-truth targets are not policy inputs.
+
+`learn_multitask_chunk` requires complete rollout boundaries. `save_multitask_checkpoint` / `load_multitask_checkpoint` pair `policy.zip`, `training.pt` and `checkpoint.json`, retaining policy/PM optimizers, scheduler, FIFO, provider/environment and software RNG state. Source/configuration/device guards remain strict. V3 saves and verifies each pair before optional development evaluation; an evaluation failure can leave a complete pair in an incomplete run. See [recovery](../pipeline/README.md#development-evaluation-and-recovery).
+
+The `models` compatibility export and serialized class identity remain required by historical checkpoints; they are not duplicate trainable implementations.
+
+## Usage
+
+From the repository root in the configured environment, this API example validates a native one-camera rig without constructing a model or contacting CARLA:
+
+```python
+from av_rig_design.camera_design.space import camera_action_spec, validate_rig
+
+ranges, fixed = camera_action_spec(single_cam=True)
+rig = validate_rig([[fixed["x"], fixed["y"], 1.5, 0.0, fixed["yaw"], 90.0]], single_cam=True)
+```
+
+Inspect the V3 profile without capture or model construction:
+
+```bash
+python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/mucar_v3_vehicle.yaml
+```
+
+Use the [pipeline guide](../pipeline/README.md) to prepare/admit settings and explicitly launch bounded PPO. Fixed/random reference evaluation is distinct from random search: report every sampled valid rig, while best-of-random selection requires separate development selection and untouched TEST evaluation.
+
+## Verification
+
+Commands are parser/source-checked; these tests use CPU fixtures rather than live CARLA:
+
+```bash
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  python -B -m unittest tests.camera_design.test_policy_features tests.pipeline.test_checkpoint -v
+```
+
+<details>
+<summary>Historical shared-panel architecture (V3 uses fresh TRAIN reward)</summary>
 
 <!-- BEGIN EC518 ARCHITECTURE -->
 ```mermaid
@@ -49,51 +120,11 @@ flowchart TB
     class CD,PPO focus
 ```
 <!-- END EC518 ARCHITECTURE -->
+</details>
 
-## Files
+## Related documentation
 
-| File | Responsibility |
-| --- | --- |
-| [space.py](space.py) | Native A/B bounds and rig validation |
-| [rewards.py](rewards.py) | Vehicle, lane, signal, and joint camera rewards |
-| [policy_features.py](policy_features.py) | RGB and calibration features for the PPO policy |
-| [ppo.py](ppo.py) | Complete-rollout chunks, paired checkpoints and the vehicle reward callback |
-
-## Workflow
-
-Each action in `[-1, 1]` maps linearly to the physical bounds below, and a camera is present only when its mapped placement value in `[0, 1]` is greater than `0.5`.
-Shared profiles retain all three supervised PM losses. The base A/B profiles use coefficients `1.0` for each task; the [vehicle/lane smoke profile](../configs/shared_experiment_b_vehicle_lane_504.yaml) uses vehicle/lane/signal coefficients `1.0/0.01/0.001`. These loss coefficients are separate from the reward weights that determine which task scores reach PPO.
-
-| Property | Experiment A | Experiment B |
-| --- | --- | --- |
-| Action order | placement, z, pitch, FoV | placement, x, y, z, pitch, yaw, FoV |
-| Decisions per episode in the EC518 shared runner | 1 | 6 |
-| Camera capacity | 1 | 6 |
-| x / y, metres | fixed `1.72200568478` / `-0.00475453292289` | `±2.090605` / `±0.997059` |
-| z, metres | `0.99491291905` to `1.99491291905` | `1.385296` to `1.885296` |
-| Pitch / yaw, degrees | `±20` / fixed `0` | `±20` / `±180` |
-| FoV / roll, degrees | `50` to `120` / fixed `0` | `50` to `120` / fixed `0` |
-
-| Objective | Reward |
-| --- | --- |
-| `vehicle` | Pooled vehicle IoU |
-| `lane` | Pooled lane-paint IoU on known cells |
-| `signal` | Correct eligible governing signals / all eligible governing signals |
-| `joint` | `w_vehicle * vehicle_IoU + w_signal * signal_accuracy + w_lane * lane_IoU`, with no automatic weight normalization |
-
-## Usage
-
-The lightweight space API does not build a model or start CARLA:
-
-```python
-from av_rig_design.camera_design.space import camera_action_spec, validate_rig
-
-ranges, fixed = camera_action_spec(single_cam=True)
-rig = validate_rig([[fixed["x"], fixed["y"], 1.5, 0.0, fixed["yaw"], 90.0]], single_cam=True)
-```
-
-Use the [pipeline](../pipeline/README.md) to run the shared environment and the [evaluation API](../evaluation/README.md) for held-fixed references. Paired continuation uses `learn_multitask_chunk`, `save_multitask_checkpoint` and `load_multitask_checkpoint` from `ppo.py`, with one plain `DummyVecEnv`, an unchanged chunk size and a fresh checkpoint directory.
-
-A paired bundle contains `policy.zip`, `training.pt` and `checkpoint.json`, including PM optimizer, scheduler, provider, environment and RNG state. It restores software state rather than a live CARLA world's pixels.
-
-See the [project setup](../../README.md), [policy tests](../../tests/camera_design/test_policy_features.py) and [paired checkpoint tests](../../tests/pipeline/test_checkpoint.py).
+- [Environment and assets](../../README.md)
+- [Experiment runner and recovery](../pipeline/README.md)
+- [Perception training](../perception/README.md)
+- [Evaluation metrics](../evaluation/README.md)

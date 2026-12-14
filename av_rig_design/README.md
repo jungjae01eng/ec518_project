@@ -14,7 +14,7 @@ The [main README](../README.md) contains setup and workflow commands. The six pa
 | `stablebaselines3/` | Vendored RL algorithms, including `ppo/ppo.py` |
 | `configs/` | Capture, collection and experiment profiles |
 
-The shared environment scores design-validation observations before fitting on separate TRAIN observations. PM prediction uses only RGB and calibration, and PPO updates its policy separately.
+The historical shared environment scores design-validation observations before fitting on separate TRAIN observations. V3 instead scores each fresh TRAIN observation before adapting on its six-observation FIFO; separate development references never enter rewards or fitting. Both paths use RGB and calibration for prediction, and PPO optimizes its policy after a completed rollout. See the [V3 protocol](pipeline/README.md#mucar-v3-fresh-scene-protocol).
 
 ## Root files
 

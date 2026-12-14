@@ -1,12 +1,116 @@
 # Data collection
 
-## Purpose
+## Overview
 
-Collect, resume and verify the EC518 vehicle, lane-marking and governing-signal dataset. One sample contains one synchronized scene, its complete rig of **1–6 RGB images**, calibration **K/E**, and all three labels.
+The managed workflow collects, resumes and verifies synchronized vehicle, lane-marking and governing-signal samples. One sample contains a complete 1–6-camera rig, RGB/calibration and separate supervision targets. Existing prepared datasets may be used directly; a fresh clone contains configuration/reference assets, not dataset payloads.
 
-The [randomized six-camera DISeR reconstruction](../../docs/diser_six_collection.md) has its own collection command, moving traffic, manifests and TRAIN/VAL split.
+## Files
 
-## Architecture
+| File | Responsibility |
+| --- | --- |
+| [workflow.py](workflow.py) | Canonical new/resume/status/verify CLI and serial split orchestration |
+| [collector.py](collector.py) | Deterministic sampling, writer lease, atomic samples/manifests and bounded native recovery |
+| [capture.py](capture.py) | Exact-frame sensors/labels, actor and signal restoration; separate label-pilot CLI |
+| [release.py](release.py) | Separate immutable publication view, never a resume directory |
+| [../collect_dataset.sh](../collect_dataset.sh) | Shell wrapper around the same workflow |
+| [../configs/multitask_dataset.yaml](../configs/multitask_dataset.yaml) | Current variable-camera dataset configuration |
+| [../configs/multitask_reference/](../configs/multitask_reference/) | Frozen catalogs, lane reviews and validity masks |
+| [diser_25k_launcher.py](diser_25k_launcher.py), [diser_capture.py](diser_capture.py) | Historical randomized six-camera collection with source-pinned admission |
+| [admit_preserved.py](admit_preserved.py), [lane_amendment.py](lane_amendment.py) | Required admission/provenance for specifically reviewed historical samples |
+
+## Implementation
+
+Three acquisition paths must remain distinct:
+
+| Path | Scenes and labels | Entry point |
+| --- | --- | --- |
+| Current variable-camera multi-task collection | Frozen approaches, static ego/15 NPCs, NPC plus static-map vehicle labels; lane/signal supervision | `workflow.py` |
+| Historical randomized six-camera DISeR reconstruction | Moving traffic and its frozen acquisition protocol | [Historical guide](../../docs/diser_six_collection.md) |
+| V3 online PPO | Fresh TRAIN scenes, NPC-only vehicle labels, no bulk dataset generation | [Fresh provider](../simulation/README.md) and [pipeline](../pipeline/README.md#mucar-v3-fresh-scene-protocol) |
+
+The variable-camera workflow initializes saved configuration, reviews, manifests and recovery state before capture. Its manager owns CARLA and starts one isolated worker at a time. Ego/NPC physics are disabled for the static scene. Scene, rig and signal-phase random streams are separate. Six candidate placement gates produce a binomial camera count conditioned on at least one camera, rather than a uniform count distribution.
+
+Every ten-scene block schedules nine governed cases (three per red/yellow/green state) and one confirmed absence. These are separate scenes, not matched signal-state counterfactuals. Split targets must retain complete ten-scene blocks.
+
+| Setting | Bundled default |
+| --- | --- |
+| TRAIN / VAL / TEST | 25,000 Town03_Opt / 1,500 Town05_Opt / 1,500 Town04_Opt samples; 8 / 4 / 4 frozen approaches |
+| RGB / calibration | uint8 `[N,3,224,400]`; intrinsics `[N,3,3]`; CVT extrinsics `[N,4,4]` |
+| Vehicle/lane BEV | 200×200; 100×100 m; 0.5 m/cell |
+| Camera bounds | x ±2.090605 m, y ±0.997059 m, z 1.385296–1.885296 m; pitch ±20°, yaw ±180°, FoV 50–120°, roll 0° |
+| Random streams | Rig 2022; scene 42 + split stride 1,000,000 + sample index; phase 2023 |
+| Acquisition | 15 stationary NPCs within 50 m, 0.3 m spawn clearance, categorical weather |
+| Timing | Synchronous 0.05 s ticks; five warmup ticks then admitted frame; rendering enabled |
+| Managed resources | Local RPC 2040 plus adjacent endpoints; at most 500 samples/server batch; 20 GiB free-disk floor |
+
+RGB, teacher sensors, vehicle poses and labels must match the admitted frame. Independent 2048×2048 semantic/depth cameras provide annotation evidence only. Prediction inputs are RGB and calibration.
+
+| Target | Meaning |
+| --- | --- |
+| `bev` | NPC and static-map vehicle occupancy, excluding ego |
+| `lane_bev`, `lane_valid` | Painted lane markings and known-cell support; unobserved cells remain unknown |
+| `signal_state`, `signal_eligible` | Red=0, yellow=1, green=2; absence=−1/ineligible; a governed signal remains eligible when invisible |
+
+See [dataset formats and provenance](../../datasets/README.md) for manifests, payload keys and prepared dataset inventory. Counts here are configuration targets, not a claim of completed acquisition.
+
+## Usage
+
+Run from the repository root in the [documented environment](../../README.md). Source/parser-checked commands follow; this documentation review executes only help and offline tests, not collection.
+
+For an existing dataset, inspect it first; do not regenerate it:
+
+```bash
+DATASET="$PWD/datasets/ec518_multitask"  # replace with the physical prepared dataset root
+python -B -m av_rig_design.data_collection.workflow --status --output "$DATASET"
+```
+
+Only if collecting new data, use an absent/empty destination. This workflow starts its own CARLA server: do not point it at a separately running V3 server.
+
+```bash
+export EC518_CARLA_ROOT="$PWD/assets/carla/0.9.15"
+python -B -m av_rig_design.data_collection.workflow \
+  --config av_rig_design/configs/multitask_dataset.yaml \
+  --output "$DATASET" --port 2040 --new
+```
+
+To continue that same dataset, preserve the saved plan, catalogs, review evidence, payloads and recovery counters:
+
+```bash
+python -B -m av_rig_design.data_collection.workflow --output "$DATASET" --resume
+```
+
+`--new --initialize-only` installs metadata without RPC; `--resume --initialize-only` checks saved metadata without capture. Resume refuses changed configuration/ports and symlink roots. Native retries have persistent budgets; scientific, I/O, provenance or cleanup failures stop collection. Never reset counters to bypass a failure.
+
+The optional shell wrapper selects `.venv/bin/python` and `assets/carla/0.9.15` by default; override them with `EC518_PYTHON` and `EC518_CARLA_ROOT`. Direct module invocation uses the activated Python. `--batch-size` accepts 1–500; `--gdb` requires a separately installed debugger. The label-pilot CLI is not a production-resume command.
+
+## Verification
+
+Run dataset verification while collection is stopped:
+
+```bash
+python -B -m av_rig_design.data_collection.workflow --output "$DATASET" --verify
+```
+
+This is offline but takes the writer lease, reads payloads and writes/backups split verification reports. A valid partial dataset exits 1 because its target is incomplete. Preserve `collection-logs/`, original UTC timestamps and all amendment evidence for native verification. Historical six-camera commands remain subject to their frozen source gate; current V3 changes do not authorize bypassing it.
+
+Safe CLI inspection:
+
+```bash
+python -B -m av_rig_design.data_collection.workflow --help
+python -B -m av_rig_design.data_collection.release --help
+```
+
+Both help commands were execution-checked without RPC. Release preparation requires a separate destination and reviewed dataset card. Its hardlinks share payload inodes: never edit/chmod a prepared payload. Use the [release procedure](../../datasets/README.md), not a publication directory, for provenance-aware distribution.
+
+## Related documentation
+
+- [Simulation contracts and lifecycle](../simulation/README.md)
+- [Dataset inventory and publication](../../datasets/README.md)
+- [Historical six-camera acquisition](../../docs/diser_six_collection.md)
+- [Verification scope and limits](../../docs/verification.md)
+
+<details>
+<summary>Shared multi-task architecture</summary>
 
 <!-- BEGIN EC518 ARCHITECTURE -->
 ```mermaid
@@ -52,71 +156,4 @@ flowchart TB
 ```
 <!-- END EC518 ARCHITECTURE -->
 
-## Files
-
-| File | Responsibility |
-| --- | --- |
-| [workflow.py](workflow.py) | Public new/resume/status/verify interface, atomic initialization and serial split collection |
-| [collector.py](collector.py) | Deterministic scheduling, exclusive writer lease, atomic sample persistence, manifest admission and managed server/worker recovery |
-| [capture.py](capture.py) | Current-frame RGB/calibration/label capture, actor and signal restoration, and a separate bounded label-pilot CLI |
-| [release.py](release.py) | Explicit preparation of a separate immutable publication view |
-| [../collect_dataset.sh](../collect_dataset.sh) | Launcher for the workflow using the checkout's Python and CARLA paths |
-| [../configs/multitask_dataset.yaml](../configs/multitask_dataset.yaml) | Default generation settings |
-| [../configs/multitask_reference/](../configs/multitask_reference/) | Frozen catalogs, approved lane reviews and validity masks copied into each new dataset |
-
-## Workflow and settings
-
-Sample counts are not image counts. This static-scene collection is an EC518 research extension, rather than an exact reproduction of DISeR's moving-traffic recipe.
-
-The workflow initializes saved configuration, catalogs, reviews, manifests and recovery state before capture. Its manager owns CARLA and starts one isolated worker at a time. A worker positions the ego at a frozen approach, spawns **15 stationary NPC vehicles**, and disables vehicle physics. It does not drive the ego with Autopilot. Vehicle labels include those NPCs and static map vehicle components, excluding ego.
-
-Camera rigs are random but reproducible. Each sample draws six candidate placement decisions and six pose/FoV values per candidate, retaining positive placement decisions and resampling an empty rig. Camera count follows a binomial distribution conditioned on at least one camera, rather than a uniform count distribution. Rig, scene and signal-phase random streams are separate. Every ten-scene block has nine governed scenes, three for each red/yellow/green phase, and one confirmed absence. These are scheduled scenes, **not matched R/Y/G counterfactual captures of one layout**. Complete split targets must preserve whole ten-scene blocks.
-
-| Setting | Default |
-| --- | --- |
-| TRAIN / validation / TEST | **25,000 Town03_Opt / 1,500 Town05_Opt / 1,500 Town04_Opt** samples, using 8 / 4 / 4 frozen approaches |
-| RGB and calibration | uint8 `[N,3,224,400]`, measured intrinsics `[N,3,3]` and CVT extrinsics `[N,4,4]` |
-| Camera position, metres | x **[−2.090605, 2.090605]**, y **[−0.997059, 0.997059]**, z **[1.385296, 1.885296]**, in CARLA ego coordinates |
-| Camera angles, degrees | pitch **[−20, 20]**, yaw **[−180, 180]**, FoV **[50, 120]**, roll **0** |
-| Random streams | Rig seed **2022**, scene seed **42** plus split stride **1,000,000** and sample index, phase seed **2023** |
-| Scene | 15 NPCs within 50 m, sampled four-wheel blueprints and colors, plus static map vehicles and 15 categorical weather settings |
-| Capture timing | Exclusive synchronous ticks at **0.05 s**, five warmup ticks followed by the admitted tick, with rendering enabled |
-| BEV grid | **200 × 200**, covering **100 × 100 m** at 0.5 m/cell |
-| Runtime | Local RPC **2040** and adjacent endpoints, batches of at most **500**, free-disk floor **20 GiB** |
-
-The capture checks RGB, semantic/depth sensors, teacher observations, vehicle poses and labels against the admitted frame. The 2048 × 2048 teacher cameras supply annotation evidence only. They are not PM inputs. PM prediction inputs are RGB and calibration.
-
-| Supervision | Meaning |
-| --- | --- |
-| `bev` | Vehicle occupancy, including spawned NPCs and static map vehicle components, excluding ego |
-| `lane_bev`, `lane_valid` | Painted lane markings and known-cell support. Unobserved cells remain unknown. Frozen reviewed negative masks and coverage floors are mandatory for bulk admission |
-| `signal_state`, `signal_eligible` and metadata | Red=0, yellow=1, green=2, confirmed absence=−1. Presence validity, projection validity and visibility are separate. A governed case remains eligible when its light is outside the images or occluded |
-
-## Usage
-
-Run from the repository root after the [environment setup](../../README.md). The launcher defaults to `.venv/bin/python` and `assets/carla/0.9.15`. Override these with `EC518_PYTHON` and `EC518_CARLA_ROOT`, or pass `--carla-root`. **Do not start a manual CARLA server for the workflow.** Stop any manual pilot server before managed collection so the runs do not compete for the world or GPU.
-
-Choose one mode at a time:
-
-```bash
-DATASET="$PWD/datasets/ec518_multitask"
-
-bash av_rig_design/collect_dataset.sh --new --output "$DATASET"
-bash av_rig_design/collect_dataset.sh --resume --output "$DATASET"
-bash av_rig_design/collect_dataset.sh --status --output "$DATASET"
-bash av_rig_design/collect_dataset.sh --verify --output "$DATASET"
-```
-
-Omitting `--output` selects the stable default `datasets/ec518_multitask/`. `--new` refuses an occupied dataset. Append `--initialize-only` to `--new` to install empty dataset metadata without CARLA, or to `--resume` to check saved metadata without capture. `--status` reads manifest progress without connecting to CARLA. Verification also works offline, but it takes the dataset lease, reads payloads, writes split verification reports and backs up existing reports. A valid partial collection exits **1** because it is incomplete. That exit alone does not mean corruption.
-
-For an existing collection, pass its physical dataset root for resume, status or verification. For the completed 25k dataset, use `--output "$PWD/datasets/20261115_multitask_pretrain_25k"`. Resume uses the saved plan, validates checksums and deterministic identities, and can adopt complete orphan samples. It preserves existing sample bytes, scene/rig seeds, provenance and retry counters. Do not reset recovery state or change the saved configuration to bypass a failure. Scientific, I/O, provenance and cleanup failures stop collection. Native recovery has persistent per-index and total budgets.
-
-[admit_preserved.py](admit_preserved.py) admits explicitly approved preserved captures once under the writer lease. [lane_amendment.py](lane_amendment.py) pins separate approvals for `train-0013244` (frame 40895, 465 added cells) and `train-0019503` (frame 77436, 522 added cells). Each approval requires its original review, rejected NPZ, teacher RGB and exact added-mask hashes. Keep those source files and amendment evidence with the dataset for native verification. All live captures use the frozen split review.
-
-Use `--config` and `--port` when creating a new dataset. Changed geometry needs matching reviewed references, and resume refuses configuration or port changes. `--batch-size` controls the owned-server batch limit. Optional `--gdb` records native stacks using an installed debugger and matching symbols.
-
-Keep recovery evidence under the dataset's `collection-logs/` directory. Its episode names and recovery timestamps stay **UTC**. New automatic diagnostic run names use **America/New_York** time as described in the [output conventions](../../docs/output_conventions.md). The separate label pilot in `capture.py` is not a production resume command.
-
-Release preparation requires a separate explicit destination. Its hardlinks share source payload inodes, so never edit or chmod a prepared payload. See the [dataset guide](../../datasets/README.md) and `python -m av_rig_design.data_collection.release --help` for the publication interface.
-
-Bounded checks do not establish unattended overnight reliability. See [verification and remaining limits](../../docs/verification.md) for measured scope and unresolved native failures.
+</details>

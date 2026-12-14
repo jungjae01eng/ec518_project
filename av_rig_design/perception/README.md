@@ -1,10 +1,84 @@
-# Perception
+# Perception Model (PM)
 
-## Purpose
+## Overview
 
-Build the shared RGB perception model for vehicle BEV, lane-marking BEV and governing-signal state while retaining the inherited DISeR CVT.
+The PM predicts vehicle BEV, painted lane-marking BEV and governing-signal state from RGB and camera calibration. Stage 1 trains the vehicle CVT; Stage 2 adds lane and signal supervision. **Current live V3 PPO uses the vehicle-only adapter**, not the completed three-task research comparison.
 
-## Architecture
+## Files
+
+| File | Responsibility |
+| --- | --- |
+| [cvt.py](cvt.py) | Strict Stage 1 construction and Stage 2 weight transfer |
+| [model.py](model.py), [losses.py](losses.py) | Shared features, BEV/signal heads and masked task losses |
+| [vehicle.py](vehicle.py) | Vehicle-only CVT adapter |
+| [training.py](training.py) | Supervised/FIFO updates and paired PM state restoration |
+| [output.py](output.py) | Native training output containment and fresh-run admission |
+| [diagnostics.py](diagnostics.py) | Reviewed pilot admission and disposable update diagnostic |
+| [native trainer](../cross_view_transformers/scripts/train.py) | Hydra/Lightning Stage 1 and Stage 2 execution |
+
+## Implementation
+
+Inputs are 1–6 real RGB views at 224×400 plus per-camera intrinsics/extrinsics; the manifest loader scales uint8 RGB to `[0,1]` once and CVT applies normalization. Vehicle and lane logits share a 200×200 BEV grid. A shallow spatial signal head averages per-view logits. Simulator targets and metadata are never prediction inputs.
+
+Stage 2 sums vehicle focal loss, known-cell lane focal loss and eligible-signal cross-entropy with unit coefficients. Confirmed absent signals are ineligible; valid off-camera signals remain eligible. PM loss coefficients are separate from PPO reward weights.
+
+V3 retains the six most recent TRAIN observations across episodes. Every nonempty decision receives a pre-update vehicle-IoU reward and then two full-FIFO optimizer updates. Each observation contributes `loss / FIFO_length`; differing camera counts need no padding. Empty rigs cause no capture or update. The current FIFO only admits vehicle supervision; V3 multi-task fitting remains unvalidated.
+
+`normal` BN updates running statistics during fitting. Experimental `frozen_running_stats` keeps donor BN means/variances/counters fixed while affine weights and other PM weights train. Both modes return the PM to evaluation mode afterward. Live PPO18/PPO36 used normal BN; frozen BN has offline validation only. Select the mode during settings preparation using `--pm-bn-mode normal` (default) or `--pm-bn-mode frozen_running_stats`; see the [V3 runner](../pipeline/README.md#mucar-v3-fresh-scene-protocol).
+
+| Loading operation | Restores |
+| --- | --- |
+| `build_multitask_from_stage1` | Vehicle weights; initializes new task heads and fresh training state |
+| `load_multitask_from_stage2` | PM weights for inference/new adaptation; retained Stage 1 initializer is still required |
+| Native `experiment.resume_checkpoint` | Lightning model, optimizer, scheduler and loop under its original source/data contract |
+| Paired V3 checkpoint | Policy and PM states, optimizers, scheduler, FIFO, provider and RNG under strict provenance |
+
+These formats are not interchangeable. Preserve initializer files and recorded hashes; legacy native optimizer identity requires a SHA-bound [attestation](../cross_view_transformers/cross_view_transformer/model/native_checkpoint.py).
+
+## Usage
+
+Run from the repository root after [environment setup](../../README.md). Choose a dataset/profile pair before training; do not mix fixed-six manifests with variable-camera production profiles.
+
+| Profile | Input and scope |
+| --- | --- |
+| `cvt_ec518_stage1` | Vehicle-only; complete variable-camera three-task records, 25,000/1,500/1,500 TRAIN/VAL/TEST |
+| `cvt_ec518_stage2` | Same data, three-task PM and retained verified Stage 1 initializer |
+| `cvt_diser_six_stage1_v1`, `cvt_diser_six_stage2_v1` | Separate fixed-six reconstruction; use its [training guide](../../docs/diser_six_training.md) |
+
+**Source-checked launch commands; not executed by this documentation review.** The variable-camera profiles have provisional budgets, not a validated final end-to-end research protocol. Supply external data and select a useful Stage 1 checkpoint before Stage 2:
+
+```bash
+export EC518_DATA_ROOT="$PWD/datasets/20261115_multitask_pretrain_25k"
+export EC518_TRAIN_OUT="$PWD/outputs/archive/runs/training/stage1"
+export EC518_STAGE2_OUT="$PWD/outputs/archive/runs/training/stage2"
+python -B av_rig_design/cross_view_transformers/scripts/train.py +experiment=cvt_ec518_stage1
+# After Stage 1 completes, select its verified checkpoint explicitly.
+export EC518_STAGE1_CHECKPOINT="/absolute/path/to/verified-stage1.ckpt"
+python -B av_rig_design/cross_view_transformers/scripts/train.py +experiment=cvt_ec518_stage2
+```
+
+Outputs use a fresh timestamped directory beneath the selected output base, including resolved configuration, logs and `checkpoints/`. Existing output directories and native multirun are refused. Online V3 instead uses its verified vehicle donor and the [paired checkpoint workflow](../pipeline/README.md#mucar-v3-fresh-scene-protocol).
+
+## Verification
+
+These commands inspect configuration/help or run synthetic CPU tests; they do not launch research training. Configuration resolution needs the environment variables above but does not load their payloads. Both Hydra resolution commands and diagnostic `--help` were executed successfully during this cleanup; the launch commands were only source-checked.
+
+```bash
+python -B av_rig_design/cross_view_transformers/scripts/train.py +experiment=cvt_ec518_stage1 --cfg job --resolve
+python -B av_rig_design/cross_view_transformers/scripts/train.py +experiment=cvt_ec518_stage2 --cfg job --resolve
+python -B -m av_rig_design.perception.diagnostics --help
+CUDA_VISIBLE_DEVICES='' OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+  python -B -m unittest discover -s tests/perception -t tests -v
+```
+
+## Related documentation
+
+[Dataset contracts](../../datasets/README.md) · [Evaluation](../evaluation/README.md) · [V1 results](../../outputs/mucar_v1/README.md) · [V2 signal results](../../outputs/mucar_v2/02-signal-localization/README.md) · [Verification limitations](../../docs/verification.md).
+
+<details>
+<summary>Historical multi-task execution diagram</summary>
+
+This shared diagram describes the multi-task design-validation reward path; V3's vehicle-only fresh-TRAIN reward/FIFO path is described above.
 
 <!-- BEGIN EC518 ARCHITECTURE -->
 ```mermaid
@@ -50,57 +124,12 @@ flowchart TB
 ```
 <!-- END EC518 ARCHITECTURE -->
 
-Stage 1 trains the vehicle CVT. Stage 2 retains its vehicle output and shares RGB features across calibrated BEV prediction and a signal branch: vehicle and lane heads use the deeper decoded BEV features, while a shallow spatial signal head produces per-camera logits that are averaged across views.
+</details>
 
-Prediction accepts only RGB, camera intrinsics and extrinsics. The PM supports 1–6 actual views at 224×400 and a 200×200 BEV grid. Stage 2 sums vehicle focal loss, known-cell lane focal loss and eligible-signal cross-entropy, each with coefficient 1. Lane and signal task means count supervised samples, and signal eligibility does not depend on visibility. These coefficients are independent of camera-design reward weights.
+<details>
+<summary>Historical signal diagnostics: preserved commands, inputs and limitations</summary>
 
-The loading paths serve different purposes:
-
-- **Weights transfer:** `build_multitask_from_stage1` loads vehicle weights and initializes new heads. `load_multitask_from_stage2` loads all PM weights for inference or fresh adaptation. Neither restores optimizer state, and the retained Stage 1 file is still required to reconstruct Stage 2.
-- **Native continuation:** `experiment.resume_checkpoint` selects a full Lightning checkpoint for model, AdamW, scheduler and loop restoration. Keep its training/source contract and retained initializer unchanged, and write results to a fresh run. Legacy checkpoints missing optimizer identity need independently verified, SHA-bound evidence under the [attestation contract](../cross_view_transformers/cross_view_transformer/model/native_checkpoint.py).
-- **Paired PM snapshots:** `training.py` captures perception optimizer/scheduler state, buffers, modes and Torch RNG for the coupled camera-design checkpoint. This is a separate format from native Lightning continuation.
-
-## Files
-
-| File | Responsibility |
-| --- | --- |
-| [model.py](model.py), [losses.py](losses.py) | Shared features, three task heads, masked supervision and native loss reporting |
-| [cvt.py](cvt.py) | Strict Stage 1 construction and Stage 2 weights loading with initializer provenance |
-| [training.py](training.py) | One supervised update and the perception state used by paired camera-design checkpoints |
-| [vehicle.py](vehicle.py) | Original vehicle-only adapter and run-local visualization |
-| [diagnostics.py](diagnostics.py) | Reviewed training-pilot admission and a disposable one-update diagnostic |
-| [diser_smoke.py](diser_smoke.py), [scc_diser_smoke.sh](scc_diser_smoke.sh) | Verify fixed-six pilot inputs and test one physical 16-scene update on a BU SCC A100 |
-| [output.py](output.py) | Native Hydra output containment and fresh-run admission before logging or configuration writes |
-
-## Workflow
-
-Verify the complete dataset, train Stage 1 and inspect vehicle predictions before selecting its initializer for Stage 2. Once validated, use the Stage 2 PM as the common camera-design initializer and retain all three supervised losses across reward objectives.
-
-
-## Usage
-
-Run from the repository root after the environment and input-path setup in the [repository README](../../README.md). Set `EC518_DATA_ROOT` to a verified complete dataset and, for Stage 2, `EC518_STAGE1_CHECKPOINT` to the validated initializer.
-
-```bash
-python -B av_rig_design/cross_view_transformers/scripts/train.py \
-  +experiment=cvt_ec518_stage1
-python -B av_rig_design/cross_view_transformers/scripts/train.py \
-  +experiment=cvt_ec518_stage2
-```
-
-Append `--cfg job --resolve` to either command to inspect configuration without training or creating a run. For example:
-
-```bash
-python -B av_rig_design/cross_view_transformers/scripts/train.py \
-  +experiment=cvt_ec518_stage1 --cfg job --resolve
-python -B -m av_rig_design.perception.diagnostics --help
-OMP_NUM_THREADS=2 EC518_RUN_CUDA_TESTS=0 CUDA_VISIBLE_DEVICES='' \
-  python -B -m unittest discover -s tests/perception -t tests -v
-```
-
-Default run directories are `outputs/archive/runs/training/stage1/<timestamp>_vehicle-bev` and `outputs/archive/runs/training/stage2/<timestamp>_multitask`, using `YYYYMMDD_HHMMSS` in `America/New_York`. Explicit output bases and run names remain available. Existing run directories and native multirun are refused.
-
-The November three-task profiles above require complete TRAIN/VAL/TEST manifests with 25,000/1,500/1,500 samples. The [fixed-six reconstruction](../../docs/diser_six_training.md) has separate profiles for its own TRAIN and VAL manifests. See the [verification report](../../docs/verification.md) for the limitations of native continuation and research performance.
+The commands below are source-checked historical workflows, not prerequisites for V3. They require the named private archived panels, donor files and previous result directories; a fresh clone does not contain those assets. They may fit diagnostic readers/detectors and must be launched deliberately. Recorded measurements and failure evidence are preserved.
 
 ## Town03 signal pilot
 
@@ -347,3 +376,5 @@ The optional `--with-reader` flag applies the saved fold-specific governing sele
 Use CPU by default. CUDA is selectable only when an otherwise idle GPU is available, and its actual peak memory is recorded; no GPU qualification was performed during preparation. CPU saved-tensor accounting at FP32/image batch one retained 11.74 MiB for A and 36.40 MiB for B through forward plus loss, excluding workspaces, live backward tensors, allocator and runtime. A provisional 4 GiB GPU allowance is a planning estimate, not a measured peak or guarantee; the CPU commands require no GPU.
 
 Larger fitting is gated on reviewing these results. The original 10k TRAIN cohort is the proposed expansion, pending payload access and semantic verification. Existing Town05 VAL100 can support a separate generic-detector holdout, but its zero eligible governing labels cannot establish governing-color generalization. The current Town03 panel remains development data.
+
+</details>

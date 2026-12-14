@@ -25,6 +25,9 @@ from av_rig_design.pipeline.environment import MultiTaskCameraEnv
 def load_experiment_config(path, objective=None):
     """Validate the native search domain and shared protocol, with no runtime effects."""
     config = yaml.safe_load(Path(path).read_text())
+    if config.get('protocol') == 'mucar_v3_fresh_v1':
+        from av_rig_design.pipeline.fresh_experiment import validate_config
+        return validate_config(config, objective)
     long_bank = config.get('protocol') == 'vehicle_bank_long_v1'
     vehicle_bank = config.get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1')
     if config.get('protocol') not in (None, 'vehicle_bank_v1', 'vehicle_bank_long_v1'):
@@ -110,7 +113,7 @@ def describe_config(config):
     ranges, fixed = camera_action_spec(config['environment']['single_cam'])
     return dict(experiment=config['experiment'], objective=config['environment']['objective'],
         environment=config['environment'], ppo=config['ppo'], native_action_ranges=ranges,
-        target_protocol=(config['protocol'] if vehicle_bank else
+        target_protocol=(config['protocol'] if vehicle_bank or config.get('protocol') == 'mucar_v3_fresh_v1' else
                          'canonical_static_lane_v1' if config.get('canonical_annotations') else 'fresh_same_frame_v1'),
         canonical_annotations=config.get('canonical_annotations'),
         fixed_mount_dimensions=dict(fixed, roll=0.), reference_camera_count=len(config['references']['fixed_rig']),
@@ -160,6 +163,9 @@ def load_run_settings(path, config):
     chunks and resumes, including decisions that produce no cameras or updates.
     The current runtime's BEV reward threshold is fixed at 0.4.
     """
+    if config.get('protocol') == 'mucar_v3_fresh_v1':
+        from av_rig_design.pipeline.fresh_experiment import load_settings
+        return load_settings(path, config)
     if config['evaluation_threshold'] != .4:
         raise ValueError('The current shared PPO runtime uses the fixed BEV threshold 0.4')
     settings = json.loads(Path(path).read_text())
@@ -269,6 +275,9 @@ def load_run_settings(path, config):
 
 def _load_components(config, settings, device):
     """Use the native PM handoff and existing live provider without connecting."""
+    if config.get('protocol') == 'mucar_v3_fresh_v1':
+        from av_rig_design.pipeline.fresh_experiment import load_components
+        return load_components(config, settings, device)
     from av_rig_design.simulation.provider import CarlaCaptureProvider, ExclusiveCarlaOwner, FixedMapCarlaOwners
     # Defer model and simulator imports until explicit run admission.
     from av_rig_design.perception.cvt import load_multitask_from_stage2
@@ -337,6 +346,7 @@ class _LedgerCameraEnv(MultiTaskCameraEnv):
 
     def step(self, action):
         decision, started = self.steps + 1, perf_counter()
+        cameras_before = len(self.cameras)
         self.capture_seconds = dict(train=0., design_validation=0.)
         observation, reward, done, info = super().step(action)
         self.transitions.append(dict(episode_decision=decision, action=np.asarray(action).tolist(),
@@ -348,12 +358,27 @@ class _LedgerCameraEnv(MultiTaskCameraEnv):
         if self.progress_path is not None:
             # Live progress is not a resumable checkpoint; only a whole rollout is.
             with Path(self.progress_path).open('a') as stream:
-                stream.write(json.dumps(dict(decision=self.progress_offset + len(self.transitions),
+                progress = dict(decision=self.progress_offset + len(self.transitions),
                     episode_decision=decision, cameras=len(self.cameras),
                     pm_updates=self.optimizer_steps, reward=float(reward),
                     pm_frozen=info.get('pm_frozen', False),
                     pm_updated_this_decision=info.get('pm_updated_this_decision', 0),
-                    action=np.asarray(action).tolist(), seconds=perf_counter() - started), allow_nan=False) + '\n')
+                    action=np.asarray(action).tolist(), seconds=perf_counter() - started)
+                if info.get('transition_protocol') == 'mucar_v3_fresh_v1':
+                    scene = info.get('scene_metadata') or {}
+                    progress.update(cameras_before=cameras_before,
+                        scene_id=scene.get('scene_id'), scene_seed=scene.get('scene_seed'),
+                        selected_waypoint_index=(scene.get('ego_spawn_attempts') or [{}])[-1].get('selected_waypoint_index'),
+                        rejected_ego_candidates=scene.get('ego_spawn_rejections', 0),
+                        requested_npcs=scene.get('requested_npcs'), actual_npcs=scene.get('actual_npcs'),
+                        vehicle_mask_sha256=scene.get('vehicle_mask_sha256'),
+                        vehicle_positive_cells=scene.get('vehicle_positive_cells'),
+                        rgb_frame_ids=scene.get('rgb_frame_ids'), snapshot_frame=scene.get('snapshot_frame'),
+                        fifo_scene_ids=[c['metadata']['scene_id'] for c in self.fresh_fifo],
+                        fifo_occupancy=len(self.fresh_fifo),
+                        pm_losses=[report['loss'] for report in info.get('training', [])],
+                        scheduler_steps=self.scheduler.last_epoch if self.scheduler is not None else None)
+                stream.write(json.dumps(progress, allow_nan=False) + '\n')
             print('Decision %d: %d cameras, %d PM updates, vehicle IoU %.6f' %
                   (self.progress_offset + len(self.transitions), len(self.cameras), self.optimizer_steps, reward), flush=True)
         return observation, reward, done, info
@@ -394,11 +419,14 @@ def _prepare_run(config, settings, *, components=None, admission=False):
         scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, max_lr=schedule['max_lr'],
             total_steps=schedule['total_steps'], div_factor=10, pct_start=.3,
             final_div_factor=10, cycle_momentum=False)
+        bn_adaptation = (settings.get('pm_bn_mode', 'normal')
+                         if config.get('protocol') == 'mucar_v3_fresh_v1' else 'normal')
         environment = _LedgerCameraEnv(perception, optimizer, scheduler, provider,
             allow_replay=fixture, loss_coefficients=config['perception']['loss_coefficients'],
+            bn_adaptation=bn_adaptation,
             progress_path=(str(Path(settings['output']) / 'progress.jsonl')
-                           if config.get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1') and not admission else None),
-            record_train_iou=config.get('protocol') == 'vehicle_bank_long_v1',
+                           if config.get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1', 'mucar_v3_fresh_v1') and not admission else None),
+            record_train_iou=config.get('protocol') in ('vehicle_bank_long_v1', 'mucar_v3_fresh_v1'),
             **config['environment'])
         # Preserve the loaded encoder in every objective. Actor/critic and extra
         # policy convolutions keep their default PyTorch initialization instead
@@ -421,6 +449,22 @@ def _prepare_run(config, settings, *, components=None, admission=False):
                              'perception/training.py', 'evaluation/metrics.py',
                              'simulation/vehicle_bank_long.py',
                              'simulation/vehicle_bank_replay.py')}
+        if config.get('protocol') == 'mucar_v3_fresh_v1':
+            source_root = Path(__file__).resolve().parents[1]
+            if 'pm_bn_mode' in settings:
+                from av_rig_design.pipeline.fresh_experiment import donor_bn_state_sha256
+                provenance['pm_batchnorm'] = dict(mode=settings['pm_bn_mode'],
+                    donor_bn_state_sha256=donor_bn_state_sha256(perception),
+                    donor_checkpoint_sha256=input_hashes['perception_checkpoint'])
+            provenance['fresh_scene_spec_sha256'] = _file_sha256(settings['fresh_scene'])
+            if not fixture:
+                from av_rig_design.simulation.fresh import load_development_bank
+                development_bank = load_development_bank(settings['panels'])
+                provenance['development_acquisition_compatibility'] = development_bank['_v3_compatibility']
+            provenance['runner_source_sha256'] = {str(path.relative_to(source_root)): _file_sha256(path)
+                for package in ('pipeline', 'perception', 'camera_design', 'simulation', 'evaluation',
+                                'data_collection', 'cross_view_transformers', 'stablebaselines3')
+                for path in sorted((source_root / package).rglob('*.py'))}
         if 'sensor_receive_timeout' in settings:
             provenance['runtime_capture'] = dict(sensor_receive_timeout=settings['sensor_receive_timeout'])
         model = None
@@ -1204,6 +1248,11 @@ def main():
     parser.add_argument('--original-settings', help='Completed first-rollout settings for bounded continuation')
     parser.add_argument('--resume-checkpoint', help='Completed long-run paired checkpoint to restore')
     parser.add_argument('--stop-timesteps', type=int, help='Whole-rollout stop for long vehicle preparation')
+    parser.add_argument('--scene-config', help='V3 JSON fresh-scene provider configuration')
+    parser.add_argument('--prepare-comparison-plan', help='Write V3 final rig comparison plan only; no capture or evaluation')
+    parser.add_argument('--selected-rig', help='JSON six-column camera mounts with completed selection provenance')
+    parser.add_argument('--nuscenes-rig', help='Separately documented JSON rig; never silently alias fixed-six')
+    parser.add_argument('--capture-check', action='store_true', help='Manually capture two fresh V3 scenes at the fixed rig')
     parser.add_argument('--bank', help='Verified vehicle-bank manifest for settings preparation')
     parser.add_argument('--checkpoint', help='Native vehicle Stage 1 checkpoint for both PM and policy')
     parser.add_argument('--output', help='Fresh PPO output directory for settings preparation')
@@ -1211,8 +1260,14 @@ def main():
     parser.add_argument('--port', type=int, default=2070)
     parser.add_argument('--validation-port', type=int, help='Separate pinned Town05 CARLA server port')
     parser.add_argument('--device', default='cpu', choices=['cpu', 'cuda'])
+    parser.add_argument('--pm-bn-mode', choices=['normal', 'frozen_running_stats'],
+                        help='Explicit V3 online PM BatchNorm mode for fresh settings')
     args = parser.parse_args()
     config = load_experiment_config(args.config, args.objective)
+    if config.get('protocol') == 'mucar_v3_fresh_v1':
+        from av_rig_design.pipeline.fresh_experiment import main_operation
+        print(json.dumps(main_operation(args, config), indent=2))
+        return
     if sum(bool(value) for value in (args.execute, args.baselines, args.prepare_settings,
                                      args.prepare_continuation, args.prepare_long_resume,
                                      args.verify_restore)) > 1:
