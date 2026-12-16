@@ -4,6 +4,8 @@ MuCaR studies how camera position, orientation, field of view and count affect v
 
 Stage 1/2 perception and historical camera-search experiments are implemented. The current **V3 vehicle-only fresh-scene** path has completed CPU PPO18 and PPO36 recovery with normal BatchNorm. Frozen BN is an offline-validated experiment. Finalized V3 CUDA execution, long V3 training, multi-task V3 PPO and learned-rig TEST evaluation remain unverified. V3 is an EC518 adaptation, not an exact DISeR reproduction. [Results and provenance](outputs/README.md)
 
+The new **DISeR-aligned vehicle+lane PPO** protocol is implemented and CPU-tested separately in the preserved isolated integration checkout. It uses broad randomized TRAIN roads, NPC-only vehicle labels and native B+C masked lane supervision, with vehicle-only and joint reward controls. It requires a completed `vehicle_lane_stage1_bc30k_v1` donor; the active Stage 1 qualification deployment remains separate. See the [PPO comparison and readiness report](docs/research/diser_vs_mucar_v3_ppo.md) for the implementation handoff, deliberate DISeR departures and outstanding live qualification. The vehicle-only commands below remain the historical supported path until that integration is reconciled.
+
 ## Requirements
 
 | Component | Verified specification / qualification |
@@ -109,6 +111,10 @@ python -B -m av_rig_design.data_collection.workflow --output "$PWD/datasets/my_m
 [Collection formats, status and resume](av_rig_design/data_collection/README.md). Do not feed this variable-camera release to the fixed-six profiles below.
 
 ### 4. Train perception, when new weights are needed
+
+The active Stage 1 experiment is **B+C: 30,000 unique scenes, vehicle + lane, 40 epochs, physical batch 16 and 75,000 AdamW/OneCycle updates**, initialized from the verified nuScenes CVT. Camera subsets of size 1–6 are sampled from the six recorded views. This is a DISeR-aligned multi-task extension. The earlier November 15 dataset run completed 100,000 batch-one updates but reached only approximately **0.054% vehicle validation IoU**; its profile and evidence remain historical. See the [B+C implementation, qualification and SCC instructions](docs/research/diser_vs_mucar_v3_stage1.md). Existing PPO protocols are unchanged.
+
+SCC jobs9253112/9255169 retain their failed numerical-equivalence results. The final review recommends production under a separately identified exact-integrity and functional-recovery admission: restoration, input sequences, counters and bounded finite continuation passed, while GPU numerical trajectory equivalence remains unqualified. The held-out uninterrupted execution also exceeded the three-control numerical envelope. See the [final evidence review and production decision](docs/research/stage1_bc_implementation_verification.md#final-evidence-review-and-production-decision--december-15). Stage 1 job **9256412** was submitted on December 15 and began running on an A100 80 GB on December 16; completion and validation results are pending. Research settings and the legacy strict gate remain unchanged.
 
 These native **fixed-six** recipes require 25,000 TRAIN and 1,500 VAL records with task `ec518_diser_six_v1`. Stage 1 trains vehicle CVT; Stage 2 adds vehicle/lane/signal supervision with fresh optimizer state. They are not the teammate's exact 10k budgets. For variable-camera profiles and historical run reproduction, use the [perception guide](av_rig_design/perception/README.md).
 

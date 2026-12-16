@@ -78,7 +78,8 @@ class DataModule(pl.LightningDataModule):
         dataset = compile_data(dataroot, data_aug_conf=data_aug_conf,
                                grid_conf=grid_conf, parser_name='segmentationdata',pitch_adjust=pitch_adjust,limit=limit,
                                noadjust=noadjust,multi=multi,random_angle=random_angle,
-                               load_multitask_targets=self.data_config.get('load_multitask_targets', False))
+                               load_multitask_targets=self.data_config.get('load_multitask_targets', False),
+                               load_lane_targets=self.data_config.get('load_lane_targets', False))
         expected_task = self.data_config.get('expected_task')
         if expected_task is not None and (not isinstance(dataset, CarlaManifestDataset) or dataset.task != expected_task):
             raise ValueError(f'{split} dataset must declare task {expected_task}')

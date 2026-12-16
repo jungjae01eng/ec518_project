@@ -13,6 +13,7 @@ import torch.utils.checkpoint  # Native EfficientNet references this submodule d
 from omegaconf import OmegaConf
 
 from cross_view_transformer.common import load_backbone
+from cross_view_transformer.model.cvt import CrossViewTransformer
 from .model import MultiTaskPerception, VehicleOnlyPerception
 
 
@@ -28,6 +29,12 @@ def initialize_nuscenes_vehicle(network, checkpoint_path):
     if {'backbone.' + k for k in network.state_dict()} != set(saved):
         raise ValueError('Vehicle donor and requested CVT architecture have different state keys')
     network.load_state_dict({k[len('backbone.'):]: v for k, v in saved.items()}, strict=True)
+
+
+def build_vehicle_lane_cvt(encoder, decoder, dim_last, outputs):
+    """Build the native CVT and lane projection, without a traffic-signal head."""
+    cvt = CrossViewTransformer(encoder, decoder, dim_last, outputs)
+    return MultiTaskPerception(cvt, with_signal=False)
 
 
 def _load_stage1_vehicle(checkpoint_path, expected_manifests=None):

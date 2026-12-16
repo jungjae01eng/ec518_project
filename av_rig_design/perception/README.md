@@ -2,7 +2,11 @@
 
 ## Overview
 
-The PM predicts vehicle BEV, painted lane-marking BEV and governing-signal state from RGB and camera calibration. Stage 1 trains the vehicle CVT; Stage 2 adds lane and signal supervision. **Current live V3 PPO uses the vehicle-only adapter**, not the completed three-task research comparison.
+The PM predicts vehicle BEV, painted lane-marking BEV and governing-signal state from RGB and camera calibration. The new 25k Stage 1 profile trains vehicle and lane BEV together; traffic-light Stage 2 is deferred. Historical profiles retain vehicle-only Stage 1 and three-task Stage 2. **Current live V3 PPO uses the vehicle-only adapter**, not the completed three-task research comparison.
+
+## B+C Stage 1 protocol
+
+The active experiment uses the November 21 25k plus December 5 5k TRAIN collections, 40 epochs, physical batch 16, AdamW max LR 0.004, and 75,000 updates. The opt-in [runner](stage1_training.py), [profile](../configs/vehicle_lane_stage1_bc.yaml), and [completed-donor admission](stage1_donor.py) preserve historical loaders and trainers. Read the [technical comparison and qualification instructions](../../docs/research/diser_vs_mucar_v3_stage1.md) before execution. The bounded [SCC qualification helper](stage1_qualification.py) tests real B+C six-camera updates and recovery in separate Python processes. Native CUDA bilinear backward is nondeterministic in the verified runtime; the reviewed production launch uses separate exact-integrity and functional-recovery admission while retaining the original failed numerical receipts. Stage 1 job 9256412 is running; completion is pending. The new recovery format is separate from native Lightning checkpoints. A valid recovery checkpoint inside an incomplete run is not a completed production donor.
 
 ## Files
 
@@ -41,6 +45,7 @@ Run from the repository root after [environment setup](../../README.md). Choose 
 
 | Profile | Input and scope |
 | --- | --- |
+| `cvt_ec518_vehicle_lane_stage1_25k` | Joint vehicle + masked lane; pinned 25,000 TRAIN / 1,500 VAL, TEST excluded; bounded CPU/GPU preflight passed |
 | `cvt_ec518_stage1` | Vehicle-only; complete variable-camera three-task records, 25,000/1,500/1,500 TRAIN/VAL/TEST |
 | `cvt_ec518_stage2` | Same data, three-task PM and retained verified Stage 1 initializer |
 | `cvt_diser_six_stage1_v1`, `cvt_diser_six_stage2_v1` | Separate fixed-six reconstruction; use its [training guide](../../docs/diser_six_training.md) |
@@ -58,6 +63,60 @@ python -B av_rig_design/cross_view_transformers/scripts/train.py +experiment=cvt
 ```
 
 Outputs use a fresh timestamped directory beneath the selected output base, including resolved configuration, logs and `checkpoints/`. Existing output directories and native multirun are refused. Online V3 instead uses its verified vehicle donor and the [paired checkpoint workflow](../pipeline/README.md#mucar-v3-fresh-scene-protocol).
+
+## 25k vehicle + lane Stage 1
+
+The dedicated [profile](../cross_view_transformers/config/experiment/cvt_ec518_vehicle_lane_stage1_25k.yaml) restores the archived V2 two-task factory and focal losses. It strictly initializes the wrapped CVT from nuScenes donor SHA-256 `0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16`; the seeded lane head is new. It neither constructs a signal head nor loads signal targets. This checkpoint is intended for future two-task PPO integration; the current vehicle-only V3 donor guard deliberately does not accept it.
+
+Vehicle labels retain NPC **and static vehicle components**, excluding ego. V3 currently scores NPC-only vehicle targets; these IoUs are not directly comparable. Lane focal loss and IoU use only `lane_valid` cells (approximately 17.5% known in TRAIN). Unknown cells contribute neither false positives nor negatives. Vehicle loss weight and masked lane loss weight are both 1.0. Metrics pool foreground counts at thresholds 0.4 and 0.5; known empty unions score zero and wholly unknown lane supervision has undefined IoU.
+
+The deadline-oriented budget is **four epochs, 100,000 scene exposures/optimizer updates**, physical batch 1, accumulation 1, FP32, AdamW max LR 0.00025 and weight decay 1e-7. LR is a conservative linear scaling of historical batch-16 LR 0.004, not a tuned optimum. OneCycle uses 100,000 updates, warmup fraction 0.3, div factor 10, final div factor 10, and no momentum cycling. Changing epochs/accumulation requires a consistent full horizon; admission checks the exact per-epoch rounding. A bounded stop may be shorter than that horizon.
+
+Normal BN remains trainable. The inherited EfficientNet activation checkpointing increments 32 backbone BN counters twice per training forward/backward; the other 23 BN layers increment once. This was measured, is unchanged from the historical training path, and is not equivalent to physical batch-16 BN. Accumulating gradients would not fix that difference. No frozen-BN Stage 1 claim is made.
+
+On December 15, the complete 26,500 TRAIN/VAL payload SHA pass succeeded, along with 70 focused CPU regressions, actual 1/3/6-camera CPU/GPU forward/backward, independent task gradients, and native checkpoint restoration. RTX A2000 12GB peak allocated VRAM was 2.49 GiB, process peak RSS 5.38 GiB. Warm 1/3/6-view updates took approximately 0.06/0.10/0.18 seconds; first encounters were slower. **Allow roughly 4–8 hours for four epochs**, subject to storage and host load; this is an extrapolation from a bounded check, not a completed-run timing. This paragraph records the original preflight estimate. The subsequent full run completed but failed vehicle generalization (approximately 0.054% validation IoU); do not relaunch this historical recipe as the approved B+C experiment. Local preflight evidence: `outputs/archive/runs/diagnostics/stage1-25k-preflight-20261215/`.
+
+Manual launch on bu-desktop (no CARLA required):
+
+```bash
+cd /home/jungjae/project/ec518_project
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
+export TORCH_HOME="$PWD/.cache/torch"
+export CUDA_VISIBLE_DEVICES=0
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
+export EC518_DATA_ROOT="$PWD/datasets/20261115_multitask_pretrain_25k"
+export EC518_NUSCENES_CHECKPOINT="$PWD/assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt"
+export EC518_TRAIN_OUT="$PWD/outputs/archive/runs/training/stage1"
+RUN_ID="vehicle-lane-25k-$(date +%Y%m%d_%H%M%S)"
+RUN="$EC518_TRAIN_OUT/$RUN_ID"
+printf 'Run: %s\n' "$RUN"
+.venv/bin/python -B -u av_rig_design/cross_view_transformers/scripts/train.py \
+  +experiment=cvt_ec518_vehicle_lane_stage1_25k experiment.uuid="$RUN_ID"
+```
+
+Hydra reserves a fresh run and writes `.hydra/config.yaml`, `hparams.yaml`, `train.log`, TensorBoard events, and `checkpoints/`. Full 1,500-scene VAL runs after each epoch. Scores are `val/metrics/iou@0.40`, `val/metrics/iou@0.50`, `val/metrics/lane_iou@0.40`, and `val/metrics/lane_iou@0.50`. No TEST loader is configured. Checkpoints are cadence-based, not best-metric-selected: keep every epoch checkpoint and `last.ckpt`, plus the most recent `recovery-<step>.ckpt` every 1,000 optimizer updates. Choose the highest-step complete file, since `last.ckpt` is epoch-based and can be older than recovery files. Intermediate recovery files use about 13.5 MB each, with only the newest retained.
+
+Monitor from another terminal, substituting the printed absolute run path:
+
+```bash
+RUN=/absolute/path/to/the/printed/run
+ls -lt "$RUN/checkpoints/"
+tail -n 30 "$RUN/train.log"
+nvidia-smi
+.venv/bin/tensorboard --logdir "$RUN" --port 6006 --host 127.0.0.1
+```
+
+For recovery, retain this source, dataset, initializer, loss, metric and scheduler identity. After setting the same exports, use a **new** output name and an explicit complete checkpoint:
+
+```bash
+CKPT=/absolute/path/to/previous/run/checkpoints/recovery-1000.ckpt
+.venv/bin/python -B -u av_rig_design/cross_view_transformers/scripts/train.py \
+  +experiment=cvt_ec518_vehicle_lane_stage1_25k \
+  experiment.uuid="vehicle-lane-25k-recovery-$(date +%Y%m%d_%H%M%S)" \
+  experiment.resume_checkpoint="$CKPT"
+```
+
+Native admission verifies full model/optimizer/scheduler state, source fingerprints and manifest/donor hashes. Restore keeps the original 100,000-step horizon; it does not promise bit-exact mid-epoch multiworker sample ordering. Historical checkpoints retain their original contracts. Do not edit source during training or bypass a source mismatch.
 
 ## Verification
 

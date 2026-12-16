@@ -11,8 +11,9 @@ class BaseIoUMetric(Metric):
     def __init__(self, thresholds=[0.4, 0.5]):
         super().__init__(dist_sync_on_step=False, compute_on_step=False)
 
-        self.dev = torch.device("cuda")
-        thresholds = torch.FloatTensor(thresholds).to(self.dev)
+        # Construction must work on CPU; updates follow the prediction device.
+        self.dev = torch.device('cpu')
+        thresholds = torch.tensor(thresholds, dtype=torch.float32)
 
         self.add_state('thresholds', default=thresholds, dist_reduce_fx='mean')
         self.add_state('tp', default=torch.zeros_like(thresholds), dist_reduce_fx='sum')
@@ -21,6 +22,7 @@ class BaseIoUMetric(Metric):
 
 
     def update(self, pred, label):
+        self.dev = pred.device
         self.thresholds = self.thresholds.to(self.dev)
         pred = pred.to(self.dev)
         label = label.to(self.dev)
