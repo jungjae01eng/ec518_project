@@ -571,6 +571,50 @@ def _spawn_normal_ego(world, blueprint, ego_start, positions, max_attempts,
     raise RuntimeError(f'Ego spawn failed after bounded attempts: {last_error}')
 
 
+def _spawn_lane_teacher(world, ego_spawn, register):
+    """Add a passive B+C-style overhead teacher to the ordinary capture owner.
+
+    The fixed world pose matches the pretraining teacher. It does not tick,
+    control traffic, or depend on candidate camera geometry.
+    """
+    pose = carla.Transform(carla.Location(x=ego_spawn.location.x, y=ego_spawn.location.y,
+        z=ego_spawn.location.z + 60.), carla.Rotation(pitch=-90., yaw=ego_spawn.rotation.yaw))
+    sensors = []
+    for kind in ('rgb', 'semantic_segmentation', 'depth'):
+        blueprint = world.get_blueprint_library().find('sensor.camera.' + kind)
+        for name, value in dict(image_size_x=2048, image_size_y=2048, fov=90., sensor_tick=0.).items():
+            blueprint.set_attribute(name, str(value))
+        actor = register(world.spawn_actor(blueprint, pose), 'lane_' + kind + '_sensor')
+        frames = queue.Queue()
+        actor.listen(frames.put)
+        sensors.append((actor, frames))
+    return sensors
+
+
+def _lane_teacher_record(images, frame):
+    """Decode same-frame native semantic/depth evidence for the shared labeler."""
+    from av_rig_design.data_collection.diser_capture import _depth, _semantic
+    first = images[0]
+    if len(images) != 3 or any(image.frame != frame or not np.allclose(
+            image.transform.get_matrix(), first.transform.get_matrix(), atol=1e-6, rtol=0)
+            for image in images):
+        raise ValueError('Lane teacher modality frames or transforms differ')
+    rgb = np.frombuffer(first.raw_data, np.uint8).reshape(first.height, first.width, 4)
+    ground_names = dict(Sidewalk='Sidewalks', Terrain='Terrain')
+    focal = first.width / 2.
+    return dict(rgb=rgb[:, :, :3][:, :, ::-1].copy(), semantic=_semantic(images[1]),
+        depth_m=_depth(images[2]), intrinsics=np.array([[focal, 0., first.width / 2],
+            [0., focal, first.height / 2], [0., 0., 1.]]),
+        sensor_to_world=np.asarray(first.transform.get_matrix()), frame=frame, rgb_frame=frame,
+        semantic_frame=frame, depth_frame=frame, depth_convention='optical_z',
+        roadline_tag=int(carla.CityObjectLabel.RoadLines), road_tag=int(carla.CityObjectLabel.Roads),
+        nonpaint_ground_tags={name: int(getattr(carla.CityObjectLabel, enum))
+            for name, enum in ground_names.items() if hasattr(carla.CityObjectLabel, enum)},
+        nonpaint_ground_enum_names=ground_names,
+        missing_nonpaint_ground_enums=[enum for enum in ground_names.values()
+            if not hasattr(carla.CityObjectLabel, enum)])
+
+
 def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
                   pos_agents, pos_inits, weather_name, pref, width, height,
                   calib, current_ix, start_ix, headless, car_color_range,
@@ -578,7 +622,7 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
                   cam_adjust, filter_occluded, skipframes, cameras, fov, tm_port, num_npcs,
                   client=None, owner_context=None, capture_record=None,
                   timeout=30.0, warmup_frames=0, max_spawn_attempts=20, spawn_clearance=0.05,
-                  strict_npc_setup=False, ego_spawn_clearance=None):
+                  strict_npc_setup=False, ego_spawn_clearance=None, lane_teacher=False):
     """Run the ordinary traffic capture with bounded setup and owned cleanup."""
     _load_legacy_dependencies()
     if client is None:
@@ -629,6 +673,7 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
         else:
             cameras, intrins = get_default_cameras(calib, world, width, height, car,
                         motion_blur_strength, cam_adjust, filter_occluded, on_spawn=register)
+        teacher_sensors = _spawn_lane_teacher(world, location, register) if lane_teacher else []
         for step in range(warmup_frames + pref):
             if not headless:
                 for event in pygame.event.get():
@@ -637,6 +682,7 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
             frame = world.tick(timeout)
             img_data, depth_data, measurements = render(cameras, display, current_ix, headless,
                     filter_occluded, frame=frame, timeout=timeout, return_measurements=True)
+            teacher_images = [receive_frame(frames, frame, timeout) for _, frames in teacher_sensors]
             snapshot = world.get_snapshot()
             if snapshot.frame != frame:
                 raise RuntimeError('Another component advanced the normal capture world')
@@ -678,6 +724,8 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
             if capture_record is not None and len(images) == 1:
                 capture_record.update(intrinsics=intrins, extrinsics=extrinsics,
                                       metadata=metadata)
+                if lane_teacher:
+                    capture_record['lane_teacher'] = _lane_teacher_record(teacher_images, frame)
         if not images:
             raise RuntimeError('Normal capture produced no admitted frames')
         completed = True
@@ -737,6 +785,7 @@ class CarlaClient:
            strict_npc_setup=False,
            traffic_cache_dir=None,
            ego_spawn_clearance=None,
+           lane_teacher=False,
            ):
 
         self.last_cleanup = dict(completed=False, task_actor_count=0, task_actor_ids=[],
@@ -756,6 +805,7 @@ class CarlaClient:
         self.spawn_clearance = float(spawn_clearance)
         self.strict_npc_setup = bool(strict_npc_setup)
         self.ego_spawn_clearance = ego_spawn_clearance
+        self.lane_teacher = bool(lane_teacher)
         if ego_spawn_clearance is not None and (not np.isfinite(ego_spawn_clearance) or ego_spawn_clearance < 0):
             raise ValueError('Ego spawn clearance must be finite and nonnegative')
         if (not np.isfinite(self.timeout) or self.timeout <= 0 or self.warmup_frames < 0
@@ -889,7 +939,8 @@ class CarlaClient:
                         max_spawn_attempts=self.max_spawn_attempts, spawn_clearance=self.spawn_clearance,
                         **({'strict_npc_setup': True} if self.strict_npc_setup else {}),
                         **({'ego_spawn_clearance': self.ego_spawn_clearance}
-                           if self.ego_spawn_clearance is not None else {}))
+                           if self.ego_spawn_clearance is not None else {}),
+                        **({'lane_teacher': True} if self.lane_teacher else {}))
                     self.current_ix, images, intrins, bboxes_1, bboxes_2 = result
                     sessions.append([images, intrins, bboxes_1, bboxes_2])
                     capture_records.append(record)

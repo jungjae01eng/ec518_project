@@ -8,19 +8,39 @@ from numbers import Real
 import numpy as np
 import torch
 
-from .losses import multitask_loss
+from .losses import multitask_loss, _lane_losses
+
+
+def _vehicle_lane_loss(predictions, targets):
+    """Use the Stage 1 full-grid vehicle and valid-cell lane focal objectives."""
+    from cross_view_transformer.losses import SigmoidFocalLoss
+
+    if set(targets) != {'vehicle_bev', 'lane_bev', 'lane_valid'}:
+        raise ValueError('Two-task fitting requires vehicle, lane, and lane-valid targets only')
+    for name, target in (('bev', 'vehicle_bev'), ('lane', 'lane_bev')):
+        if predictions[name].shape != targets[target].shape:
+            raise ValueError('Two-task prediction and target shapes differ')
+    if targets['lane_valid'].shape != targets['lane_bev'].shape:
+        raise ValueError('Lane validity must match the lane grid')
+    focal = SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')
+    vehicle = focal(predictions['bev'], targets['vehicle_bev'].float()).flatten(1).mean(1)
+    lane, counts = _lane_losses(focal, predictions, targets)
+    return vehicle.mean() + lane.sum() / (counts > 0).sum().clamp_min(1), dict(vehicle=vehicle, lane=lane)
 
 
 def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss_coefficients=None,
                       supervision='multitask'):
     """Perform exactly one optimizer step and always return to evaluation mode."""
-    if supervision not in ('multitask', 'vehicle'):
+    if supervision not in ('multitask', 'vehicle', 'vehicle_lane'):
         raise ValueError('Unknown perception supervision protocol')
     if supervision == 'vehicle' and (set(targets) != {'vehicle_bev'} or
             loss_coefficients not in (None, {'vehicle': 1., 'lane': 0., 'signal': 0.}) or
             loss_coefficients is not None and any(type(value) not in (int, float)
                                                   for value in loss_coefficients.values())):
         raise ValueError('Vehicle-only fitting requires only vehicle targets and unit vehicle loss')
+    if supervision == 'vehicle_lane' and (loss_coefficients not in (None, dict(vehicle=1., lane=1., signal=0.))
+            or loss_coefficients is not None and any(type(v) not in (int, float) for v in loss_coefficients.values())):
+        raise ValueError('Two-task fitting requires unit vehicle and lane losses and no signal loss')
     model.train()
     try:
         # Clear any previous batch's gradients before building this batch's graph.
@@ -32,6 +52,8 @@ def supervised_update(model, inputs, targets, optimizer, scheduler=None, *, loss
             per_sample = dict(vehicle=SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')(
                 predictions['bev'], targets['vehicle_bev'].float()).flatten(1).mean(1))
             loss = per_sample['vehicle'].mean()
+        elif supervision == 'vehicle_lane':
+            loss, per_sample = _vehicle_lane_loss(predictions, targets)
         else:
             loss, per_sample = multitask_loss(predictions, targets)
         if supervision == 'multitask' and loss_coefficients is not None:
@@ -65,8 +87,10 @@ def supervised_fifo_update(model, cases, optimizer, scheduler=None, *, loss_coef
     Backpropagating each loss divided by the FIFO length avoids padding camera
     views and retaining six large CVT computation graphs at once.
     """
-    if supervision != 'vehicle' or loss_coefficients != dict(vehicle=1., lane=0., signal=0.):
-        raise ValueError('Fresh FIFO currently requires verified vehicle-only supervision')
+    expected = dict(vehicle=1., lane=1. if supervision == 'vehicle_lane' else 0., signal=0.)
+    if (supervision not in ('vehicle', 'vehicle_lane') or loss_coefficients != expected
+            or any(type(v) not in (int, float) for v in loss_coefficients.values())):
+        raise ValueError('Fresh FIFO requires the declared vehicle or vehicle/lane supervised losses')
     if batchnorm_mode not in ('normal', 'frozen_running_stats'):
         raise ValueError('Unknown BatchNorm adaptation mode')
     if not 1 <= len(cases) <= 6:
@@ -83,13 +107,22 @@ def supervised_fifo_update(model, cases, optimizer, scheduler=None, *, loss_coef
     try:
         optimizer.zero_grad(set_to_none=True)
         losses = []
+        task_losses = dict(vehicle=[])
+        if supervision == 'vehicle_lane':
+            task_losses['lane'] = []
         device = next(model.parameters()).device
         # Each retained observation contributes exactly 1/N of the objective.
         for case in cases:
             inputs, targets = _tensor_case(case, device, supervision=supervision)
             predictions = model(inputs)
-            loss = SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')(
-                predictions['bev'], targets['vehicle_bev'].float()).mean()
+            if supervision == 'vehicle_lane':
+                loss, components = _vehicle_lane_loss(predictions, targets)
+                for task, values in components.items():
+                    task_losses[task].append(float(values.mean().detach()))
+            else:
+                loss = SigmoidFocalLoss(alpha=-1., gamma=2., reduction='none')(
+                    predictions['bev'], targets['vehicle_bev'].float()).mean()
+                task_losses['vehicle'].append(float(loss.detach()))
             if not torch.isfinite(loss):
                 raise FloatingPointError('Nonfinite FIFO perception loss')
             (loss / len(cases)).backward()
@@ -99,7 +132,7 @@ def supervised_fifo_update(model, cases, optimizer, scheduler=None, *, loss_coef
         optimizer.step()
         if scheduler is not None:
             scheduler.step()
-        return dict(loss=sum(losses) / len(losses), per_sample=dict(vehicle=losses),
+        return dict(loss=sum(losses) / len(losses), per_sample=task_losses,
                     observations=len(cases))
     finally:
         model.eval()

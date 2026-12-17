@@ -9,7 +9,7 @@ import torch
 
 from av_rig_design.perception.stage1_donor import PROTOCOL, file_sha256, inspect_bc_donor
 from av_rig_design.perception.cvt import NUSCENES_VEHICLE_SHA256
-from av_rig_design.perception.stage1_training import load_configuration
+from av_rig_design.perception.stage1_training import VEHICLE70_PROTOCOL, load_configuration
 from cross_view_transformer.data.stage1_bc import CONFIG_HASHES, TRAIN_MANIFESTS, VAL1189_MANIFEST
 
 
@@ -63,20 +63,85 @@ class BCDonorAdmissionTest(unittest.TestCase):
         torch.save(self.saved, path)
         self.digest = file_sha256(path)
         (self.bundle / 'checkpoint.json').write_text(json.dumps(dict(
-            schema=1, protocol=PROTOCOL, global_step=75000, sha256={'training.pt': self.digest})))
+            schema=1, protocol=self.saved['stage1_bc']['protocol'], global_step=75000,
+            sha256={'training.pt': self.digest})))
         validation = self.root / 'validation-step-00075000.json'
         validation.write_text(json.dumps(self.metrics))
         (self.root / 'completion.json').write_text(json.dumps(dict(status='completed', global_step=75000,
             checkpoint_sha256=self.digest, validation_sha256=file_sha256(validation))))
 
-    def inspect(self):
+    def inspect(self, expected_protocol=PROTOCOL):
         return inspect_bc_donor(self.bundle, expected_sha256=self.digest,
-                                expected_training_sources=self.sources)
+                                expected_training_sources=self.sources,
+                                expected_protocol=expected_protocol)
+
+    def use_vehicle70_protocol(self):
+        """Make the same completed fixture declare the separate 70/30 lineage."""
+        profile = Path(__file__).resolve().parents[2] / 'av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml'
+        cfg = load_configuration(profile)
+        self.saved['stage1_bc']['protocol'] = VEHICLE70_PROTOCOL
+        self.saved['stage1_bc']['identity']['configuration'] = cfg
+        self.saved['hyper_parameters']['experiment']['protocol'] = VEHICLE70_PROTOCOL
+        self.saved['hyper_parameters']['optimizer'] = cfg['optimizer']
+        self.saved['hyper_parameters']['scheduler'] = cfg['scheduler']
+        self.saved['hyper_parameters']['loss']['vehicle_weight'] = 1.4
+        self.saved['hyper_parameters']['loss']['lane_weight'] = 0.6
+        self.write_fixture()
 
     def test_completed_contract_is_separate_from_older_donors(self):
         result = self.inspect()
         self.assertEqual(result['protocol'], PROTOCOL)
         self.assertEqual(result['sample_presentations'], 1200000)
+
+    def test_vehicle70_requires_explicit_protocol_and_exact_loss(self):
+        self.use_vehicle70_protocol()
+        self.assertEqual(self.inspect(VEHICLE70_PROTOCOL)['protocol'], VEHICLE70_PROTOCOL)
+        with self.assertRaisesRegex(ValueError, 'protocol'):
+            self.inspect()
+        self.saved['hyper_parameters']['loss']['vehicle_weight'] = 1.0
+        self.saved['hyper_parameters']['loss']['lane_weight'] = 1.0
+        self.write_fixture()
+        with self.assertRaisesRegex(ValueError, 'native loss'):
+            self.inspect(VEHICLE70_PROTOCOL)
+
+    def test_vehicle70_rejects_wrong_source_and_unsupported_variant(self):
+        self.use_vehicle70_protocol()
+        with self.assertRaisesRegex(ValueError, 'source'):
+            inspect_bc_donor(self.bundle, expected_sha256=self.digest,
+                expected_training_sources={'wrong': 'b' * 64}, expected_protocol=VEHICLE70_PROTOCOL)
+        with self.assertRaisesRegex(ValueError, 'supported'):
+            self.inspect('vehicle_lane_stage1_bc30k_90_10_v1')
+        with self.assertRaisesRegex(ValueError, 'protocol'):
+            self.inspect(PROTOCOL)
+
+    def test_native_loader_restores_both_heads_after_strict_admission(self):
+        from unittest.mock import patch
+        from av_rig_design.perception.stage1_donor import load_bc_donor
+        # Tiny declared architecture fixture: real admission and strict tensor load,
+        # with only Hydra construction substituted to avoid a production-sized CVT.
+        model=torch.nn.Module()
+        model.cvt=torch.nn.Module()
+        model.cvt.encoder=torch.nn.Module()
+        model.cvt.encoder.register_parameter('fixture',torch.nn.Parameter(torch.zeros(1)))
+        model.cvt.to_logits=torch.nn.Module()
+        model.cvt.to_logits.register_parameter('fixture',torch.nn.Parameter(torch.zeros(1)))
+        model.lane_head=torch.nn.Conv2d(1,1,1)
+        with patch('hydra.utils.instantiate',return_value=model) as factory:
+            loaded=load_bc_donor(self.bundle,expected_sha256=self.digest,
+                                expected_training_sources=self.sources,device='cpu')
+        self.assertFalse(factory.call_args.args[0]['encoder']['backbone']['pretrained'])
+        self.assertFalse(loaded.training)
+        self.assertEqual(loaded.stage1_provenance['protocol'],PROTOCOL)
+        for key,value in loaded.state_dict().items():
+            self.assertTrue(torch.equal(value,self.saved['state_dict']['backbone.'+key]))
+        self.use_vehicle70_protocol()
+        with patch('hydra.utils.instantiate', return_value=model):
+            weighted = load_bc_donor(self.bundle, expected_sha256=self.digest,
+                expected_training_sources=self.sources,
+                expected_protocol=VEHICLE70_PROTOCOL, device='cpu')
+        self.assertEqual(weighted.stage1_provenance['protocol'], VEHICLE70_PROTOCOL)
+        for key, value in weighted.state_dict().items():
+            self.assertTrue(torch.equal(value, self.saved['state_dict']['backbone.' + key]))
 
     def test_checkpoint_digest_and_source_map_are_required(self):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):

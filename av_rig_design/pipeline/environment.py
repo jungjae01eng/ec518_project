@@ -40,7 +40,7 @@ class MultiTaskCameraEnv(gym.Env):
         super().__init__()
         if bn_adaptation not in ('normal', 'frozen_running_stats'):
             raise ValueError('Unknown PM BatchNorm adaptation mode')
-        if bn_adaptation != 'normal' and transition_protocol != 'mucar_v3_fresh_v1':
+        if bn_adaptation != 'normal' and transition_protocol not in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
             raise ValueError('Frozen BatchNorm is supported only by the V3 fresh FIFO protocol')
         self.bn_adaptation = bn_adaptation
         # Reject an absent or misleading rendering boundary before any model update.
@@ -81,11 +81,11 @@ class MultiTaskCameraEnv(gym.Env):
         self.analysis_bad_streak = 0
         self.objective, self.episode_len, self.single_cam = objective, episode_len, bool(single_cam)
         self.updates_per_case, self.cam_threshold = updates_per_case, cam_threshold
-        if supervision not in ('multitask', 'vehicle') or supervision == 'vehicle' and objective != 'vehicle':
+        if supervision not in ('multitask', 'vehicle', 'vehicle_lane') or supervision == 'vehicle' and objective != 'vehicle':
             raise ValueError('Vehicle-only supervision is restricted to the vehicle baseline')
-        if transition_protocol not in (None, 'mucar_v3_fresh_v1'):
+        if transition_protocol not in (None, 'mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
             raise ValueError('Unknown environment transition protocol')
-        if transition_protocol and (supervision != 'vehicle' or single_cam or episode_len != 6):
+        if transition_protocol and (supervision != ('vehicle_lane' if transition_protocol in ('mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1') else 'vehicle') or single_cam or episode_len != 6):
             raise ValueError('V3 initially requires vehicle supervision and six optional camera decisions')
         if transition_protocol and provider.provenance.get('protocol') != transition_protocol:
             raise ValueError('Fresh transition requires a matching fresh provider protocol')
@@ -94,6 +94,7 @@ class MultiTaskCameraEnv(gym.Env):
         self.fresh_nonempty_decisions = 0
         self.fresh_seen_scene_ids = []
         self.fresh_seen_target_hashes = []
+        self.fresh_seen_lane_hashes = []
         self.supervision = supervision
         self.freeze_pm_at_schedule = False
         self.pm_frozen_state_unchanged = True
@@ -104,6 +105,11 @@ class MultiTaskCameraEnv(gym.Env):
             if (self.loss_coefficients != dict(vehicle=1., lane=0., signal=0.)
                     or any(type(value) not in (int, float) for value in self.loss_coefficients.values())):
                 raise ValueError('Vehicle baseline requires unit vehicle loss and disabled auxiliary losses')
+        elif supervision == 'vehicle_lane':
+            if self.loss_coefficients != dict(vehicle=1., lane=1., signal=0.):
+                raise ValueError('Two-task fitting requires unit vehicle and lane losses and no signal loss')
+            if objective not in ('vehicle', 'lane', 'joint') or self.reward_weights['signal'] != 0:
+                raise ValueError('Two-task reward cannot require signal predictions')
         elif (set(self.loss_coefficients) != set(TASKS)
                 or any(type(value) not in (int, float) or not np.isfinite(value) or value <= 0
                        for value in self.loss_coefficients.values())):
@@ -142,8 +148,8 @@ class MultiTaskCameraEnv(gym.Env):
         contract = getattr(self.provider, 'canonical_contract', None)
         if contract is not None:
             configuration['annotation_contract'] = annotation_contract_identity(contract)
-        if self.supervision == 'vehicle':
-            configuration['supervision'] = 'vehicle'
+        if self.supervision in ('vehicle', 'vehicle_lane'):
+            configuration['supervision'] = self.supervision
         if self.record_train_iou:
             configuration['record_train_iou'] = True
         if self.transition_protocol:
@@ -190,7 +196,7 @@ class MultiTaskCameraEnv(gym.Env):
                 raise ValueError('Native multi-camera capacity is six')
 
     def _validate_case(self, case, role):
-        options = dict(supervision='vehicle') if self.supervision == 'vehicle' else {}
+        options = dict(supervision=self.supervision) if self.supervision in ('vehicle', 'vehicle_lane') else {}
         identity = validate_capture_case(case, role, self.partitions, self.provider.kind, self.cameras,
                                          getattr(self.provider, 'canonical_contract', None), **options)
         metadata, targets = case['metadata'], case['targets']
@@ -199,7 +205,8 @@ class MultiTaskCameraEnv(gym.Env):
             signature = metadata.get('scene_signature')
             if not isinstance(signature, str) or not signature:
                 raise ValueError('Live matched scenes require a state signature')
-            keys = ('vehicle_bev',) if self.supervision == 'vehicle' else TARGETS
+            keys = (('vehicle_bev',) if self.supervision == 'vehicle' else
+                    ('vehicle_bev', 'lane_bev', 'lane_valid') if self.supervision == 'vehicle_lane' else TARGETS)
             target_hashes = tuple(hashlib.sha256(_array(targets[key]).tobytes()).hexdigest() for key in keys)
             key = role, _partition_key(metadata), identity
             proof = signature, target_hashes
@@ -293,7 +300,7 @@ class MultiTaskCameraEnv(gym.Env):
                     and not freeze_now
                     and self.scheduler.last_epoch + planned_updates > self.scheduler.total_steps):
                 raise ValueError('PM panel would exceed the declared scheduler horizon')
-            options = dict(supervision='vehicle') if self.supervision == 'vehicle' else {}
+            options = dict(supervision=self.supervision) if self.supervision in ('vehicle', 'vehicle_lane') else {}
             evaluation = evaluate_cases(self.perception, validation, **options)
             reward = objective_reward(evaluation, self.objective, self.reward_weights)
             from av_rig_design.perception.training import supervised_update
@@ -375,6 +382,8 @@ class MultiTaskCameraEnv(gym.Env):
             if before != _state_hashes(self.perception):
                 raise RuntimeError('Fresh prefit scoring changed PM parameters or buffers')
             reward = objective_reward(evaluation, self.objective, self.reward_weights)
+            if not np.isfinite(reward):
+                raise ValueError('Fresh TRAIN reward must be finite before adaptation')
             identity = case['metadata']['scene_id']
             digest = hashlib.sha256(_array(case['targets']['vehicle_bev']).tobytes()).hexdigest()
             self.fresh_seen_scene_ids.append(identity)
@@ -396,6 +405,10 @@ class MultiTaskCameraEnv(gym.Env):
                         fitted_vehicle_hashes=[[hashlib.sha256(_array(c['targets']['vehicle_bev']).tobytes()).hexdigest()
                             for c in self.fresh_fifo] for _ in reports],
                         recorded_rigs=[deepcopy(self.cameras)], scene_metadata=deepcopy(case['metadata']))
+            if self.supervision == 'vehicle_lane':
+                info['reward_components'] = dict(vehicle=evaluation['scores']['vehicle'], lane=evaluation['scores']['lane'], combined=reward)
+                info['training_lane_hashes'] = [hashlib.sha256(_array(case['targets'][key]).tobytes()).hexdigest() for key in ('lane_bev', 'lane_valid')]
+                self.fresh_seen_lane_hashes.append(info['training_lane_hashes'])
             if self.record_train_iou:
                 info['training_evaluation_post_update'] = evaluate_cases(
                     self.perception, cases, supervision=self.supervision)
@@ -427,6 +440,8 @@ class MultiTaskCameraEnv(gym.Env):
             snapshot['fresh'] = dict(schema=1, fifo=self.fresh_fifo,
                 nonempty_decisions=self.fresh_nonempty_decisions,
                 seen_scene_ids=self.fresh_seen_scene_ids, target_hashes=self.fresh_seen_target_hashes)
+            if self.supervision == 'vehicle_lane':
+                snapshot['fresh']['lane_target_hashes'] = self.fresh_seen_lane_hashes
         return deepcopy(snapshot)
 
     @staticmethod
@@ -521,12 +536,21 @@ class MultiTaskCameraEnv(gym.Env):
             if ('draw_counter' in state['provider']
                     and state['provider']['draw_counter'] != n):
                 raise ValueError('Fresh provider and fitted observation counters differ')
+            if self.supervision == 'vehicle_lane':
+                lane_hashes = fresh.get('lane_target_hashes')
+                if (not isinstance(lane_hashes, list) or len(lane_hashes) != n or any(
+                        not isinstance(pair, list) or len(pair) != 2 or any(not isinstance(v, str) or len(v) != 64 for v in pair) for pair in lane_hashes)):
+                    raise ValueError('Fresh FIFO lane target identities missing or invalid')
             for index, case in enumerate(fifo):
                 validate_capture_case(case, 'train', self.partitions, self.provider.kind,
                     case['metadata']['rig_configuration'], supervision=self.supervision)
                 self._validate_fresh_identity(case, state['provider'])
                 digest = hashlib.sha256(_array(case['targets']['vehicle_bev']).tobytes()).hexdigest()
                 offset = n - len(fifo) + index
+                if self.supervision == 'vehicle_lane':
+                    actual_lane = [hashlib.sha256(_array(case['targets'][key]).tobytes()).hexdigest() for key in ('lane_bev', 'lane_valid')]
+                    if actual_lane != lane_hashes[offset]:
+                        raise ValueError('Fresh FIFO lane target integrity mismatch')
                 if case['metadata']['scene_id'] != ids[offset] or digest != hashes[offset]:
                     raise ValueError('Fresh FIFO ordering or target integrity mismatch')
         # Validate RNG state on disposable generators before mutating provider/env state.
@@ -544,6 +568,8 @@ class MultiTaskCameraEnv(gym.Env):
             self.fresh_nonempty_decisions = n
             self.fresh_seen_scene_ids = deepcopy(ids)
             self.fresh_seen_target_hashes = deepcopy(hashes)
+            if self.supervision == 'vehicle_lane':
+                self.fresh_seen_lane_hashes = deepcopy(lane_hashes)
         if self.record_train_iou:
             self.analysis_bad_streak = state['analysis_bad_streak']
         self._panel_sizes, self._panel_proofs = deepcopy(state['panel_sizes']), deepcopy(state['panel_proofs'])

@@ -1,6 +1,7 @@
 """Native Stage 1/2 construction, configuration and saved Hydra targets."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -22,6 +23,147 @@ from av_rig_design.perception.cvt import build_multitask_from_stage1, load_multi
 
 
 class MultitaskPerceptionTest(unittest.TestCase):
+    def test_v2_admission_rejects_unpinned_bytes_before_deserialization(self):
+        from av_rig_design.perception.cvt import V2_CHECKPOINT_SHA256, V2_EXPLORATORY, inspect_vehicle_lane_stage1
+
+        with tempfile.TemporaryDirectory() as root, mock.patch('torch.load') as load:
+            path = Path(root) / 'last.ckpt'
+            path.write_bytes(b'other donor')
+            declared = hashlib.sha256(path.read_bytes()).hexdigest()
+            for digest, protocol, sources in (
+                (declared, V2_EXPLORATORY, None),
+                (V2_CHECKPOINT_SHA256, V2_EXPLORATORY, None),
+                (V2_CHECKPOINT_SHA256, V2_EXPLORATORY, {'unrelated.py': 'b'*64}),
+                (declared, 'unknown', None),
+                (declared, None, None),
+            ):
+                with self.subTest(protocol=protocol, digest=digest), self.assertRaises(ValueError):
+                    inspect_vehicle_lane_stage1(path, expected_sha256=digest,
+                        expected_training_sources=sources, donor_protocol=protocol)
+            load.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get('EC518_V2_DONOR'), 'Requires archived SCC 9120376 checkpoint')
+    def test_real_v2_donor_strict_pm_and_independent_policy_encoder(self):
+        from av_rig_design.camera_design.policy_features import BEVFeatureExtractor
+        from av_rig_design.perception.cvt import V2_CHECKPOINT_SHA256, V2_EXPLORATORY
+        from av_rig_design.pipeline.experiment import load_experiment_config
+        from av_rig_design.pipeline.fresh_experiment import load_components, load_settings, prepare
+        from av_rig_design.simulation.fresh import FreshVehicleLaneProvider
+
+        donor = Path(os.environ['EC518_V2_DONOR'])
+        # A real donor and real two-task acquisition specification. Only the DEV bank is a fixture.
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            scene = root/'scene.json'
+            scene.write_text('{}')
+            provider = FreshVehicleLaneProvider({})
+            bank = dict(provenance=provider.provenance, maps=dict(design_validation='Town05_Opt'))
+            provider.close()
+            with mock.patch('av_rig_design.simulation.fresh.load_vehicle_lane_development_bank', return_value=bank):
+                for objective in ('vehicle', 'joint'):
+                    config = load_experiment_config(SOURCE/f'configs/mucar_v3_vehicle_lane_{objective}_reward.yaml')
+                    path = root/f'{objective}.json'
+                    prepare(config, path, scene, root/'bank'/'manifest.json', donor, root/objective,
+                            donor_protocol=V2_EXPLORATORY)
+                    settings = load_settings(path, config)
+                    self.assertEqual(settings['donor_protocol'], V2_EXPLORATORY)
+                    self.assertEqual(settings['stage1_checkpoint_sha256'], V2_CHECKPOINT_SHA256)
+                # The production path cannot inherit the exploratory exception from the checkpoint.
+                del settings['donor_protocol']
+                path.write_text(json.dumps(settings))
+                with self.assertRaisesRegex(ValueError, 'Production PPO'):
+                    load_settings(path, config)
+                settings['donor_protocol'] = V2_EXPLORATORY
+                settings['policy_initializer'] = str(scene)
+                path.write_text(json.dumps(settings))
+                with self.assertRaisesRegex(ValueError, 'Both two-task initializers'):
+                    load_settings(path, config)
+                settings['policy_initializer'] = settings['perception_checkpoint']
+            pm, provider, policy = load_components(config, settings, 'cpu')
+            self.addCleanup(provider.close)
+            encoder = BEVFeatureExtractor(None, **policy['features_extractor_kwargs'])
+            self.assertEqual(pm.stage1_provenance['protocol'], V2_EXPLORATORY)
+            self.assertEqual(encoder.encoder_provenance['protocol'], V2_EXPLORATORY)
+            self.assertFalse(pm.training)
+            self.assertIsNone(pm.signal_head)
+            native = torch.load(donor, map_location='cpu')['state_dict']
+            for prefix, module in [('backbone.', pm), ('backbone.cvt.encoder.', encoder.extractor)]:
+                expected = {k[len(prefix):]: v for k, v in native.items() if k.startswith(prefix)}
+                self.assertEqual(set(expected), set(module.state_dict()))
+                for key, tensor in module.state_dict().items():
+                    self.assertTrue(torch.equal(tensor, expected[key]), key)
+            for key, tensor in pm.cvt.encoder.state_dict().items():
+                self.assertNotEqual(tensor.data_ptr(), encoder.extractor.state_dict()[key].data_ptr(), key)
+
+    def test_two_task_admission_pins_lineage_and_loads_both_heads_strictly(self):
+        from av_rig_design.perception.cvt import (
+            NUSCENES_VEHICLE_SHA256, inspect_vehicle_lane_stage1, load_vehicle_lane_from_stage1)
+        from cross_view_transformer.common import _MULTITASK_MANIFESTS
+
+        register_hydra_resolvers()
+        environment = dict(EC518_DATA_ROOT='/tmp/two-task-fixture-data',
+                           EC518_NUSCENES_CHECKPOINT='/tmp/two-task-fixture-initializer')
+        with mock.patch.dict(os.environ, environment), initialize_config_dir(
+                config_dir=str(SOURCE / 'cross_view_transformers/config')):
+            cfg = OmegaConf.to_container(compose(config_name='config', overrides=[
+                '+experiment=cvt_ec518_vehicle_lane_stage1_25k']), resolve=True)
+        expected_sources = {'fixture-source.py': 'a' * 64}
+        cfg['experiment']['native_resume_contract'] = dict(version=1,
+            configuration=dict({k: deepcopy(cfg[k]) for k in ('model', 'loss', 'optimizer', 'scheduler', 'data', 'loader')},
+                               protocol='vehicle_lane_stage1_25k_v1'),
+            sources=dict(manifests={k: _MULTITASK_MANIFESTS[k] for k in ('train', 'val')},
+                         initialization_checkpoint_sha256=NUSCENES_VEHICLE_SHA256,
+                         training_source_sha256=expected_sources))
+        donor = MultiTaskPerception(TinyCVT(), with_signal=False).eval()
+        saved = dict(hyper_parameters=cfg, global_step=100000, epoch=3,
+                     state_dict={'backbone.'+k: v for k, v in donor.state_dict().items()})
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'synthetic-two-task-fixture.ckpt'
+            # Only the full native receipt validator and heavy constructor are replaced.
+            # This tests admission/strict model loading; it is not a production donor.
+            with mock.patch('cross_view_transformer.model.native_checkpoint.validate_native_checkpoint') as native:
+                def write(payload):
+                    torch.save(payload, path)
+                    return hashlib.sha256(path.read_bytes()).hexdigest()
+                digest = write(saved)
+                provenance = inspect_vehicle_lane_stage1(path, expected_sha256=digest,
+                                                        expected_training_sources=expected_sources)
+                self.assertEqual(provenance['global_step'], 100000)
+                native.assert_called_once()
+                with mock.patch('hydra.utils.instantiate', side_effect=lambda cfg: MultiTaskPerception(
+                        TinyCVT(), with_signal=False)):
+                    loaded = load_vehicle_lane_from_stage1(path, expected_sha256=digest,
+                                                          expected_training_sources=expected_sources)
+                self.assertFalse(loaded.training)
+                self.assertIsNone(loaded.signal_head)
+                for key, tensor in donor.state_dict().items():
+                    self.assertTrue(torch.equal(tensor, loaded.state_dict()[key]), key)
+                for cameras in (1, 3, 6):
+                    inputs = camera_inputs(cameras=cameras)
+                    self.assertTrue(torch.equal(donor(inputs)['lane'], loaded(inputs)['lane']))
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    inspect_vehicle_lane_stage1(path, expected_sha256='0'*64,
+                                               expected_training_sources=expected_sources)
+                for mutate in (
+                    lambda x: x.update(global_step=2),
+                    lambda x: x['hyper_parameters']['experiment'].update(protocol='old_10k'),
+                    lambda x: x['hyper_parameters']['experiment']['native_resume_contract']['sources'].update(
+                        training_source_sha256={'other.py': 'b'*64}),
+                    lambda x: x['state_dict'].pop('backbone.lane_head.weight'),
+                    lambda x: x['state_dict'].update({'backbone.signal_head.weight': torch.ones(1)}),
+                ):
+                    bad = deepcopy(saved); mutate(bad)
+                    with self.assertRaises(ValueError):
+                        inspect_vehicle_lane_stage1(path, expected_sha256=write(bad),
+                                                   expected_training_sources=expected_sources)
+                bad = deepcopy(saved)
+                bad['state_dict']['backbone.lane_head.weight'] = torch.zeros(2, 8, 1, 1)
+                digest = write(bad)
+                with mock.patch('hydra.utils.instantiate', side_effect=lambda cfg: MultiTaskPerception(
+                        TinyCVT(), with_signal=False)), self.assertRaisesRegex(ValueError, 'tensors differ'):
+                    load_vehicle_lane_from_stage1(path, expected_sha256=digest,
+                                                 expected_training_sources=expected_sources)
+
     def test_vehicle_factory_checks_trained_donor_hash_and_creates_no_auxiliary_heads(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'vehicle.ckpt'

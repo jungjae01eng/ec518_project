@@ -42,6 +42,40 @@ class CanonicalEvaluationProvider(CaptureProvider):
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_two_task_scoring_masks_unknown_cells_and_fails_closed_without_lane_support(self):
+        from tests.fixtures.perception import camera_inputs
+
+        class TwoTaskPM(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.logits = torch.nn.Parameter(torch.tensor([[[[10., -10.], [10., -10.]]]]))
+                self.bn = torch.nn.BatchNorm2d(1)
+
+            def forward(self, inputs):
+                return dict(bev=self.bn(self.logits), lane=self.bn(self.logits))
+
+        model = TwoTaskPM().train()
+        original = deepcopy(model.state_dict())
+        case = dict(inputs=camera_inputs(), targets=dict(
+            vehicle_bev=torch.tensor([[[[1., 1.], [0., 0.]]]]),
+            lane_bev=torch.tensor([[[[1., 0.], [0., 0.]]]]),
+            lane_valid=torch.tensor([[[[True, True], [False, False]]]])), metadata={})
+        result = evaluate_cases(model, [case], supervision='vehicle_lane')
+        self.assertEqual(result['scores'], dict(vehicle=1/3, lane=1., signal=None))
+        self.assertEqual(result['counts']['lane']['known_cells'], 2)
+        self.assertTrue(model.training)
+        for key, value in original.items():
+            self.assertTrue(torch.equal(model.state_dict()[key], value))
+        empty = deepcopy(case)
+        empty['targets']['lane_valid'][:] = False
+        with self.assertRaisesRegex(ValueError, 'known lane cells'):
+            evaluate_cases(model, [case, empty], supervision='vehicle_lane')
+        with self.assertRaises(ValueError):
+            evaluate_cases(model, [], supervision='vehicle_lane')
+        missing = deepcopy(case); del missing['targets']['lane_bev']
+        with self.assertRaises((KeyError, ValueError)):
+            evaluate_cases(model, [missing], supervision='vehicle_lane')
+
     def test_vehicle_only_scoring_pools_counts_and_does_not_claim_signal_absence(self):
         class VehiclePM(torch.nn.Module):
             def __init__(self):

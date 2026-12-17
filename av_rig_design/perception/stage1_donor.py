@@ -27,11 +27,15 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources):
+def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources,
+                     expected_protocol=PROTOCOL):
     """Verify the completed protocol, tensor payload and final validation evidence."""
-    from .stage1_training import validate_config, read_checkpoint, verify_checkpoint
+    from .stage1_training import (LOSS_WEIGHTS, VEHICLE70_PROTOCOL, validate_config,
+                                  read_checkpoint, verify_checkpoint)
     from cross_view_transformer.data.stage1_bc import TRAIN_MANIFESTS, CONFIG_HASHES, VAL1189_MANIFEST
 
+    if expected_protocol not in (PROTOCOL, VEHICLE70_PROTOCOL):
+        raise ValueError('B+C donor requires an explicitly supported completed protocol')
     path = Path(checkpoint).resolve()
     if path.is_dir():
         path = path / 'training.pt'
@@ -46,8 +50,9 @@ def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources):
     identity = contract.get('identity', {})
     cfg = identity.get('configuration', {})
     validate_config(cfg)
-    if (contract.get('schema') != 1 or contract.get('protocol') != PROTOCOL
-            or identity.get('source_sha256') != expected_training_sources
+    if contract.get('protocol') != expected_protocol:
+        raise ValueError('B+C donor protocol differs from the explicitly selected lineage')
+    if (contract.get('schema') != 1 or identity.get('source_sha256') != expected_training_sources
             or identity.get('initializer_sha256') != NUSCENES_VEHICLE_SHA256):
         raise ValueError('B+C donor training/source/initializer identity is inconsistent')
     train = identity.get('datasets', {}).get('train', {})
@@ -62,11 +67,12 @@ def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources):
                 and validation_identity.get('manifest_sha256') != VAL1189_MANIFEST)):
         raise ValueError('B+C donor dataset identities do not describe the approved cohort')
     native = saved.get('hyper_parameters', {})
-    if (native.get('experiment', {}).get('protocol') != PROTOCOL
+    if (native.get('experiment', {}).get('protocol') != expected_protocol
             or native.get('optimizer') != cfg['optimizer'] or native.get('scheduler') != cfg['scheduler']
             or native.get('model', {}).get('_target_') != 'av_rig_design.perception.cvt.build_vehicle_lane_cvt'):
         raise ValueError('B+C native model/optimizer configuration contradicts the protocol')
-    expected_loss = dict(vehicle_weight=1.0, lane_weight=1.0,
+    weights = LOSS_WEIGHTS[expected_protocol]
+    expected_loss = dict(vehicle_weight=weights['vehicle'], lane_weight=weights['lane'],
         vehicle={'_target_': 'cross_view_transformer.losses.BinarySegmentationLoss',
                  'alpha': -1., 'gamma': 2., 'label_indices': None},
         lane={'_target_': 'av_rig_design.perception.losses.MaskedLaneLoss'})
@@ -133,7 +139,7 @@ def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources):
                 if not isinstance(counts.get(key), (int, float)) or not 0 <= counts[key] <= 1:
                     raise ValueError('B+C validation metrics must be finite proportions')
     verify_checkpoint(path.parent, identity)
-    return dict(protocol=PROTOCOL, checkpoint_sha256=expected_sha256,
+    return dict(protocol=expected_protocol, checkpoint_sha256=expected_sha256,
                 training_source_sha256=deepcopy(expected_training_sources),
                 initialization_checkpoint_sha256=NUSCENES_VEHICLE_SHA256,
                 dataset_identity=deepcopy(identity.get('datasets')),
@@ -143,13 +149,15 @@ def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources):
                 stage1_vehicle_target='npc_only', signal_head=False)
 
 
-def load_bc_donor(checkpoint, *, expected_sha256, expected_training_sources, device='cpu'):
+def load_bc_donor(checkpoint, *, expected_sha256, expected_training_sources,
+                  expected_protocol=PROTOCOL, device='cpu'):
     """Strictly load the same trained CVT/lane state for PM and encoder initialization."""
     from hydra.utils import instantiate
     from omegaconf import OmegaConf
 
     provenance = inspect_bc_donor(checkpoint, expected_sha256=expected_sha256,
-                                  expected_training_sources=expected_training_sources)
+                                  expected_training_sources=expected_training_sources,
+                                  expected_protocol=expected_protocol)
     path = Path(checkpoint)
     path = path / 'training.pt' if path.is_dir() else path
     saved = torch.load(path, map_location='cpu')

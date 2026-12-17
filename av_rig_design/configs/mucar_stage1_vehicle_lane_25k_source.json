@@ -1,0 +1,18 @@
+{
+  "av_rig_design/cross_view_transformers/cross_view_transformer/common.py": "b0df6b0f644f6735bd3a33861bc2882080b7a7b0aa6e3863416cf7e8f36c5026",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/data/carla_dataset.py": "cfe1ded253970b17bc35034c1b5114d8c47fda51b8de9e93bcbb223f88c4d129",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/data/common.py": "19f34ff097c66f8034b73ba049d2c82331dc32fb71bb337fc9b1278d627e7267",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/data/data_module.py": "fa427b8a02faa901527c02b5850158879144036537a085ef943b03b74f4adc11",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/losses.py": "003b6ef2e8a46859bc3c48e39554528ec557b0b74b3fefa20363fd0eee17282b",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/metrics.py": "e65c06e84699786743cf74b7b312f602a895d13bd5dcf3dd2cc451ffc3872635",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/backbones/efficientnet.py": "d1ad7d6743bbe876825bb5d972fe25265e6e38533468e60771d97b37e12c7458",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/cvt.py": "30032bbd438e02bfeca4702addfa5d68123a6b35ea37fc8b44a4266ce9a5d928",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/decoder.py": "e2b4f0c1a1b499e581ffca5bfd469480799f5269b0071c48d1370f5782a5d719",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/encoder.py": "f2c663e56494dc6ebcb2a6a1f700af2a9f06d51fddb1d2702d2643d5589bb595",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/model_module.py": "a81c3b2edd94804a64b3aeed0d4d504f6e28e51596fb642c4a87a0b38417d2a9",
+  "av_rig_design/cross_view_transformers/cross_view_transformer/model/native_checkpoint.py": "239ad634b6eed12f44d0d39480f3cfd48ad90b0c40a1c94af6f7f7db8366c1ba",
+  "av_rig_design/cross_view_transformers/scripts/train.py": "33fb0900f6932d67d2e25757c4131ae5779c1afccd29759f02880f59da33faf8",
+  "av_rig_design/perception/cvt.py": "efcddc7c1fa82cbadc5fc5cb27969f1f00c97323c3d89811a05ebd73924df675",
+  "av_rig_design/perception/losses.py": "f2dd168739a95ae1be27edda59b30aeddcb1b9afc0e3222b2819b02e98cfa135",
+  "av_rig_design/perception/model.py": "523b37b2ed564be6e08d815a9cff3e4b2dbb529068307a8e6a43de19c8fb1a54"
+}

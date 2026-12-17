@@ -3,6 +3,7 @@
 import hashlib
 import io
 import os
+from copy import deepcopy
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -18,6 +19,13 @@ from .model import MultiTaskPerception, VehicleOnlyPerception
 
 
 NUSCENES_VEHICLE_SHA256 = '0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16'
+# Explicit historical exception. Never infer a donor protocol from a filename or tensor shape.
+V2_EXPLORATORY = 'v2_scc9120376_vehicle_lane_exploratory_v1'
+V2_CHECKPOINT_SHA256 = 'f7537b0071e7b0e45980bcfae1a3534a0efb2a9a20e386ec4b2ab826031a0ebd'
+V2_MANIFESTS = {
+    'train': 'c73d759df746ba676ea77fe10f75a5b24abeeaee063aee54eb0101100a2b5ac8',
+    'val': 'a3089c10fdc73413c2fc81869a058c579be8ad7c5b6f3972d73b434aa74340fc',
+}
 
 
 def initialize_nuscenes_vehicle(network, checkpoint_path):
@@ -89,6 +97,147 @@ def load_vehicle_from_stage1(checkpoint_path, device='cpu', *, expected_sha256=N
         epoch=int(saved.get('epoch', -1)), global_step=int(saved['global_step']),
         initialization='native_stage1_vehicle_weights', auxiliary_heads=False)
     return model
+
+
+def _validate_v2_donor(saved, cfg):
+    """Check SCC 9120376's native training identity, separate from the production 25k contract."""
+    experiment, data = cfg['experiment'], cfg['data']
+    contract = experiment['native_resume_contract']
+    if (saved.get('epoch') != 39 or saved['global_step'] != 25000
+            or cfg['trainer'].get('max_steps') != 25000 or cfg['trainer'].get('max_epochs') != 40
+            or cfg['scheduler'].get('total_steps') != 25000 or cfg['loader'].get('batch_size') != 16
+            or experiment.get('project') != 'diser_six_vehicle_lane_v2_10k'
+            or contract.get('version') != 1 or contract.get('sources') != dict(
+                kind='carla_manifest_sha256', manifests=V2_MANIFESTS,
+                initialization_checkpoint_sha256=NUSCENES_VEHICLE_SHA256)
+            or data.get('expected_task') != 'ec518_diser_six_v1'
+            or data.get('expected_train_samples') != 10000 or data.get('expected_val_samples') != 100
+            or data.get('load_lane_targets') is not True or data.get('load_multitask_targets') is not False
+            or not data.get('require_complete') or data.get('test_dir') is not None
+            or cfg['model'].get('_target_') != 'av_rig_design.perception.cvt.build_vehicle_lane_cvt'):
+        raise ValueError('Incompatible historical V2 donor for SCC job 9120376')
+
+
+def _read_vehicle_lane_stage1(checkpoint_path, *, expected_sha256, expected_training_sources, donor_protocol=None):
+    """Admit the production lineage or the explicitly requested, byte-pinned exploratory donor.
+
+    Source hashes belong to the Stage 1 training snapshot, not this PPO checkout.
+    A full native receipt is required even though PPO starts new optimizer state.
+    """
+    from cross_view_transformer.common import _MULTITASK_MANIFESTS
+    from cross_view_transformer.model.native_checkpoint import validate_native_checkpoint
+
+    def digest_valid(value):
+        return isinstance(value, str) and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+
+    if donor_protocol == V2_EXPLORATORY:
+        if expected_sha256 != V2_CHECKPOINT_SHA256 or expected_training_sources is not None:
+            raise ValueError('Exploratory V2 requires the pinned SCC 9120376 SHA-256 and its own lineage')
+    elif donor_protocol is not None:
+        raise ValueError('Unknown vehicle/lane donor protocol')
+    elif (not digest_valid(expected_sha256) or not isinstance(expected_training_sources, dict)
+            or not expected_training_sources
+            or any(not isinstance(k, str) or not digest_valid(v) for k, v in expected_training_sources.items())):
+        raise ValueError('Two-task admission requires explicit checkpoint and Stage 1 source hashes')
+    path = Path(checkpoint_path).expanduser()
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256:
+        raise ValueError('Two-task Stage 1 checkpoint differs from the declared SHA-256')
+    saved = torch.load(io.BytesIO(raw), map_location='cpu')
+    if not isinstance(saved, dict) or type(saved.get('global_step')) is not int or saved['global_step'] <= 0:
+        raise ValueError('Two-task PPO requires a trained 25k Stage 1 checkpoint')
+    cfg = OmegaConf.to_container(OmegaConf.create(saved.get('hyper_parameters', {})), resolve=True)
+    experiment = cfg.get('experiment', {})
+    contract = experiment.get('native_resume_contract', {})
+    source = contract.get('sources', {})
+    configuration = contract.get('configuration', {})
+    data, model_cfg, loss = cfg.get('data', {}), cfg.get('model', {}), cfg.get('loss', {})
+    if donor_protocol == V2_EXPLORATORY:
+        _validate_v2_donor(saved, cfg)
+    elif (cfg.get('trainer', {}).get('max_steps') != 100000 or cfg.get('trainer', {}).get('max_epochs') != 4
+            or cfg.get('scheduler', {}).get('total_steps') != 100000 or saved['global_step'] != 100000):
+        raise ValueError('Production PPO requires the completed 100000-update 25k Stage 1, not a bounded preflight')
+    elif (experiment.get('protocol') != 'vehicle_lane_stage1_25k_v1'
+            or contract.get('version') != 1 or configuration.get('protocol') != experiment['protocol']
+            or source.get('manifests') != {k: _MULTITASK_MANIFESTS[k] for k in ('train', 'val')}
+            or source.get('initialization_checkpoint_sha256') != NUSCENES_VEHICLE_SHA256
+            or source.get('training_source_sha256') != expected_training_sources
+            or data.get('expected_task') != 'ec518_multitask' or data.get('load_lane_targets') is not True
+            or data.get('load_multitask_targets') is not False or data.get('expected_train_samples') != 25000
+            or data.get('expected_val_samples') != 1500 or data.get('test_dir') is not None
+            or not data.get('require_complete')
+            or model_cfg.get('_target_') != 'av_rig_design.perception.cvt.build_vehicle_lane_cvt'
+            or set(loss) != {'bce', 'bce_weight', 'focal', 'focal_weight', 'lane', 'lane_weight'}
+            or loss.get('focal_weight') != 1. or loss.get('lane_weight') != 1. or loss.get('bce_weight') != 0.
+            or loss.get('focal') != dict(_target_='cross_view_transformer.losses.BinarySegmentationLoss',
+                                        label_indices=None, gamma=2., alpha=-1.)
+            or loss.get('lane') != {'_target_': 'av_rig_design.perception.losses.MaskedLaneLoss'}):
+        raise ValueError('Checkpoint is not the declared 25k vehicle/lane Stage 1 lineage')
+    # Configuration copies must agree; identities cannot merely accompany unrelated tensors/configs.
+    for key in ('model', 'loss', 'optimizer', 'scheduler', 'data', 'loader'):
+        if configuration.get(key) != cfg.get(key):
+            raise ValueError('Stage 1 checkpoint configuration contradicts its native contract: ' + key)
+    encoder = model_cfg.get('encoder', {})
+    dimensions = [(encoder.get(name, {}).get('image_height'), encoder.get(name, {}).get('image_width'))
+                  for name in ('backbone', 'cross_view')]
+    bev = encoder.get('bev_embedding', {})
+    if (dimensions != [(224, 400), (224, 400)] or model_cfg.get('dim_last') != 64
+            or model_cfg.get('outputs') != {'bev': [0, 1], 'center': [1, 2]}
+            or tuple(bev.get(k) for k in ('bev_height', 'bev_width', 'h_meters', 'w_meters', 'offset'))
+               != (200, 200, 100., 100., 0.)):
+        raise ValueError('Two-task checkpoint uses an incompatible RGB/BEV architecture')
+    state = saved.get('state_dict', {})
+    if (not state or any(not isinstance(name, str) or not name.startswith('backbone.') for name in state)
+            or not any(name.startswith('backbone.cvt.encoder.') for name in state)
+            or not {'backbone.lane_head.weight', 'backbone.lane_head.bias'} <= set(state)
+            or any('signal_head' in name for name in state)):
+        raise ValueError('Two-task Stage 1 needs complete CVT/lane state and no signal head')
+    validate_native_checkpoint(saved)
+    provenance = dict(checkpoint_path=str(path.resolve()), checkpoint_sha256=digest,
+        global_step=saved['global_step'], epoch=int(saved.get('epoch', -1)),
+        manifests=deepcopy(source['manifests']), policy_encoder_prefix='backbone.cvt.encoder.', signal_head=False)
+    if donor_protocol == V2_EXPLORATORY:
+        # V2 has an archived source tarball but no embedded per-file training source fingerprint.
+        provenance.update(protocol=V2_EXPLORATORY, initialization='historical_v2_vehicle_lane_stage1',
+            exploratory=True, scc_job=9120376, stage1_vehicle_target='npc_only',
+            stage1_dataset='multitask_10k_v1', initialization_checkpoint_sha256=NUSCENES_VEHICLE_SHA256,
+            prepared_source_tarball_sha256='faf52d89fabf9935b3a267461708c8803a13bf1bce792a165b6f7a59be68dea3')
+    else:
+        provenance.update(protocol=experiment['protocol'], initialization='trained_25k_vehicle_lane_stage1',
+            training_source_sha256=deepcopy(expected_training_sources),
+            stage1_vehicle_target='npc_and_static_vehicle_components_excluding_ego')
+    return saved, cfg, provenance
+
+
+def inspect_vehicle_lane_stage1(checkpoint_path, *, expected_sha256, expected_training_sources, donor_protocol=None):
+    """Read-only native checkpoint admission; no GPU, model fitting, or simulator RPC."""
+    return _read_vehicle_lane_stage1(checkpoint_path, expected_sha256=expected_sha256,
+                                   expected_training_sources=expected_training_sources, donor_protocol=donor_protocol)[2]
+
+
+def load_vehicle_lane_from_stage1(checkpoint_path, device='cpu', *, expected_sha256, expected_training_sources,
+                                  donor_protocol=None):
+    """Strictly restore both trained BEV heads; never initialize a missing lane head."""
+    from hydra.utils import instantiate
+
+    saved, cfg, provenance = _read_vehicle_lane_stage1(checkpoint_path, expected_sha256=expected_sha256,
+                                                     expected_training_sources=expected_training_sources,
+                                                     donor_protocol=donor_protocol)
+    model_config = deepcopy(cfg['model'])
+    # The complete saved weights replace construction weights, so loading never downloads ImageNet weights.
+    model_config['encoder']['backbone']['pretrained'] = False
+    model = instantiate(OmegaConf.create(model_config))
+    state = {name[len('backbone.'):]: value for name, value in saved['state_dict'].items()}
+    current = model.state_dict()
+    if (set(state) != set(current) or any(state[k].shape != current[k].shape or state[k].dtype != current[k].dtype
+                                         for k in current)):
+        raise ValueError('Two-task Stage 1 model tensors differ from the requested architecture')
+    model.load_state_dict(state, strict=True)
+    if model.signal_head is not None:
+        raise ValueError('Two-task Stage 1 cannot instantiate a signal head')
+    model.stage1_provenance = provenance
+    return model.to(device).eval()
 
 
 def load_multitask_from_stage2(checkpoint_path, device='cpu', *, stage1_checkpoint_path=None):

@@ -33,6 +33,18 @@ printf '%s  %s\n' \
 cd "$EC518_DEPLOY"
 [[ -f SOURCE_SHA256SUMS ]] || { echo 'Missing source manifest' >&2; exit 2; }
 sha256sum --quiet -c SOURCE_SHA256SUMS
+# Admit only the historical vehicle profile and the two controlled two-task arms.
+# Settings, donor and resume checks below are performed under this exact profile.
+PROFILE=${EC518_PROFILE:-av_rig_design/configs/mucar_v3_vehicle.yaml}
+case "$PROFILE" in
+  av_rig_design/configs/mucar_v3_vehicle.yaml)
+    EXPECTED_PROTOCOL=mucar_v3_fresh_v1 ;;
+  av_rig_design/configs/mucar_v3_diser_vehicle_lane_vehicle_reward.yaml|\
+  av_rig_design/configs/mucar_v3_diser_vehicle_lane_joint_reward.yaml)
+    EXPECTED_PROTOCOL=diser_aligned_vehicle_lane_v1 ;;
+  *) echo "Unsupported V3 SCC profile: $PROFILE" >&2; exit 2 ;;
+esac
+[[ -f "$PROFILE" ]] || { echo "Missing V3 SCC profile: $PROFILE" >&2; exit 2; }
 [[ -x "$EC518_PYTHON" ]] || { echo 'Python is not executable' >&2; exit 2; }
 CARLA_BINARY="$EC518_CARLA_ROOT/CarlaUE4/Binaries/Linux/CarlaUE4-Linux-Shipping"
 [[ -x "$CARLA_BINARY" ]] || { echo 'CARLA binary is not executable' >&2; exit 2; }
@@ -47,7 +59,7 @@ flock -n 8 || { echo 'Another V3 SCC job owns this output root' >&2; exit 1; }
 JOB_DIR="$EC518_OUTPUT_ROOT/job-$JOB_ID"
 mkdir "$JOB_DIR"
 exec > >(tee -a "$JOB_DIR/job.log") 2>&1
-echo "Protocol: mucar_v3_fresh_v1; job: $JOB_ID; host: $(hostname); source: $EC518_DEPLOY"
+echo "Protocol: $EXPECTED_PROTOCOL; profile: $PROFILE; job: $JOB_ID; host: $(hostname); source: $EC518_DEPLOY"
 date -Is
 
 export PYTHONPATH="$EC518_DEPLOY:$EC518_DEPLOY/av_rig_design/cross_view_transformers"
@@ -101,18 +113,24 @@ printf '%s  %s\n' \
   "$TORCH_HOME/hub/checkpoints/efficientnet-b4-6ed6700e.pth" | sha256sum --quiet -c -
 
 # Validate immutable V3 inputs and the complete resume bundle before any RPC.
-PROFILE=av_rig_design/configs/mucar_v3_vehicle.yaml
 "$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
   --run-settings "$EC518_SETTINGS" > "$JOB_DIR/admission.log" 2>&1
-mapfile -t RUN_FIELDS < <("$EC518_PYTHON" -B - "$EC518_SETTINGS" <<'PYFIELDS'
+# Serialize port admission and server startup on a shared compute host. The
+# lock is released after both listeners answer RPC, allowing distinct jobs to
+# run together while overlapping port plans fail before touching either world.
+exec 9>"/tmp/ec518-mucar-v3-port-start-${UID}.lock"
+flock -w 900 9 || { echo 'Timed out waiting for local CARLA port startup lock' >&2; exit 2; }
+mapfile -t RUN_FIELDS < <("$EC518_PYTHON" -B - "$EC518_SETTINGS" "$PROFILE" "$EXPECTED_PROTOCOL" <<'PYFIELDS'
 import json, socket, sys
 from pathlib import Path
 from av_rig_design.pipeline.experiment import load_experiment_config
-from av_rig_design.pipeline.fresh_experiment import load_settings
-from av_rig_design.simulation.fresh import FreshCarlaProvider
-config=load_experiment_config('av_rig_design/configs/mucar_v3_vehicle.yaml')
+from av_rig_design.pipeline.fresh_experiment import _provider_types, load_settings, read_scene_configuration
+config=load_experiment_config(sys.argv[2])
+if config['protocol'] != sys.argv[3]:
+    raise SystemExit('SCC profile protocol differs from selected arm')
 s=load_settings(sys.argv[1],config)
-p=FreshCarlaProvider(json.loads(Path(s['fresh_scene']).read_text()))
+provider_type,_,_=_provider_types(config)
+p=provider_type(read_scene_configuration(s['fresh_scene']))
 c=p.configuration
 p.close()
 if s['server']['host']!='127.0.0.1' or s['perception_device']!='cuda' or s['policy_device']!='cuda':
@@ -132,17 +150,23 @@ if len(set(ports))!=len(ports):
     raise SystemExit('V3 port blocks overlap')
 for port in ports:
     with socket.socket() as sock:sock.bind(('0.0.0.0',port))
-print(c['port']);print(s['server']['validation_port']);print(c['map_name']);print(c['development_map']);print(s['output']);print(s['stop_timesteps'])
+print(c['port']);print(s['server']['validation_port']);print(c['map_name']);print(c['development_map']);print(s['output']);print(s['stop_timesteps']);print(c['tm_port'])
 PYFIELDS
 )
-[[ ${#RUN_FIELDS[@]} -eq 6 ]] || { echo 'V3 settings admission failed' >&2; exit 2; }
+[[ ${#RUN_FIELDS[@]} -eq 7 ]] || { echo 'V3 settings admission failed' >&2; exit 2; }
 TRAIN_PORT=${RUN_FIELDS[0]}
 VAL_PORT=${RUN_FIELDS[1]}
 TRAIN_MAP=${RUN_FIELDS[2]}
 VAL_MAP=${RUN_FIELDS[3]}
 RUN_OUTPUT=${RUN_FIELDS[4]}
 STOP=${RUN_FIELDS[5]}
+TM_PORT=${RUN_FIELDS[6]}
 MODE="v3-through-$STOP"
+if [[ "$EXPECTED_PROTOCOL" == diser_aligned_vehicle_lane_v1 && "$RUN_OUTPUT" != "$EC518_OUTPUT_ROOT/"* ]]; then
+  echo 'Two-task PPO output must be inside its independently locked output root' >&2
+  exit 2
+fi
+echo "Ports: TRAIN $TRAIN_PORT-$((TRAIN_PORT+2)), DEV $VAL_PORT-$((VAL_PORT+2)), TM $TM_PORT; output: $RUN_OUTPUT"
 if [[ "$STOP" != 18 ]]; then
   "$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
     --run-settings "$EC518_SETTINGS" --verify-restore > "$JOB_DIR/restore.log" 2>&1
@@ -232,6 +256,7 @@ finally:
 print('CARLA RPC + rendered RGB passed:', map_name, port, flush=True)
 PY
 done
+flock -u 9
 
 # Record combined rendering memory and keep telemetry through PPO/PM updates.
 nvidia-smi -i "$GPU_UUID" > "$JOB_DIR/gpu-both-servers.txt"
@@ -264,32 +289,38 @@ run_worker() {
 # The V3 runner performs independent frozen development references and saves
 # paired checkpoints. A failed job retains INCOMPLETE and is never retried here.
 run_worker ppo "$EC518_SETTINGS" --execute
-"$EC518_PYTHON" -B - "$RUN_OUTPUT" "$JOB_DIR" "$STOP" <<'PYVERIFY'
+"$EC518_PYTHON" -B - "$RUN_OUTPUT" "$JOB_DIR" "$STOP" "$EXPECTED_PROTOCOL" "$PROFILE" <<'PYVERIFY'
 import hashlib,json,sys
 from pathlib import Path
 output,job,stop=Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3])
+expected_protocol,profile_path=sys.argv[4:6]
 summary=json.loads((output/'summary.json').read_text())
 checkpoint=output/('checkpoint-%08d'%stop)
 receipt=json.loads((checkpoint/'checkpoint.json').read_text())
 if (output/'INCOMPLETE').exists() or summary['status']!='completed_bounded_run' or summary['timesteps']!=stop:
     raise SystemExit('Incomplete V3 result')
-if receipt['timesteps']!=stop or receipt['provenance']['profile']['protocol']!='mucar_v3_fresh_v1':
+profile=receipt['provenance']['profile']
+if (receipt['timesteps']!=stop or profile['protocol']!=expected_protocol
+        or set(receipt['sha256'])!={'policy.zip','training.pt'}):
     raise SystemExit('Unexpected V3 checkpoint boundary')
+from av_rig_design.pipeline.experiment import load_experiment_config
+if profile != load_experiment_config(profile_path):
+    raise SystemExit('SCC checkpoint was produced under another reward profile')
 for name,digest in receipt['sha256'].items():
     if hashlib.sha256((checkpoint/name).read_bytes()).hexdigest()!=digest:
         raise SystemExit('Checkpoint checksum mismatch')
 rows=[json.loads(line) for line in (output/'transitions.jsonl').read_text().splitlines()]
-if any(r['pm_updates']!=(2 if r['information']['requested_rig'] else 0) for r in rows):
+if not rows or any(r['pm_updates']!=(2 if r['information']['requested_rig'] else 0) for r in rows):
     raise SystemExit('V3 PM update accounting differs')
 if any(r['information']['validation_scene_ids'] for r in rows):
     raise SystemExit('Development data entered PPO transitions')
 rollouts=[json.loads(line) for line in (output/'rollouts.jsonl').read_text().splitlines()]
-if any(r['ppo_optimization_epochs']!=10 or r['ppo_optimizer_steps']!=30 for r in rollouts):
+if not rollouts or any(r['ppo_optimization_epochs']!=10 or r['ppo_optimizer_steps']!=30 for r in rollouts):
     raise SystemExit('PPO optimization did not complete')
 if stop==18 and summary.get('distinct_train_targets',0)<2:
     raise SystemExit('Smoke did not establish different actual TRAIN vehicle targets')
 (job/'passed.json').write_text(json.dumps(dict(status='passed',checkpoint=str(checkpoint),timesteps=stop,
-    protocol='mucar_v3_fresh_v1',rendered_rgb_probes=2),indent=2))
+    protocol=expected_protocol,profile=profile_path,rendered_rgb_probes=2),indent=2))
 print('Verified bounded V3 paired checkpoint:',checkpoint)
 PYVERIFY
 date -Is

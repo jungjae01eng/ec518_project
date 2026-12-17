@@ -15,6 +15,7 @@ from torch import nn
 from torchmetrics import MetricCollection
 
 from av_rig_design.perception import stage1_training as train
+from av_rig_design.perception.cvt import NUSCENES_VEHICLE_SHA256
 from av_rig_design.perception.losses import MaskedLaneLoss
 from cross_view_transformer.data.stage1_bc import CameraBatchSampler
 from cross_view_transformer.losses import BinarySegmentationLoss, MultipleLoss
@@ -22,6 +23,8 @@ from cross_view_transformer.model.model_module import ModelModule
 
 
 PROFILE = train.PROJECT / 'av_rig_design/configs/vehicle_lane_stage1_bc.yaml'
+VEHICLE70_PROFILE = train.PROJECT / 'av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml'
+VEHICLE90_PROFILE = train.PROJECT / 'av_rig_design/configs/vehicle_lane_stage1_bc30k_90_10_v1.yaml'
 
 
 class TinyBackbone(nn.Module):
@@ -40,7 +43,8 @@ class TinyBackbone(nn.Module):
 
 def model(cfg):
     loss = MultipleLoss(dict(vehicle=BinarySegmentationLoss(), lane=MaskedLaneLoss(),
-                             vehicle_weight=1., lane_weight=1.))
+                             vehicle_weight=cfg['loss_weights']['vehicle'],
+                             lane_weight=cfg['loss_weights']['lane']))
     module = ModelModule(TinyBackbone(), loss, MetricCollection({}), cfg['optimizer'], cfg['scheduler'])
     optimizers, schedulers = module.configure_optimizers()
     return module, optimizers[0], schedulers[0]['scheduler']
@@ -76,6 +80,76 @@ def identical(test, first, second):
 
 
 class Stage1BCTrainingTest(unittest.TestCase):
+    def test_weighted_profiles_change_only_protocol_and_coefficients(self):
+        for path, weights in [(VEHICLE70_PROFILE, {'vehicle': 1.4, 'lane': 0.6}),
+                              (VEHICLE90_PROFILE, {'vehicle': 1.8, 'lane': 0.2})]:
+            with self.subTest(path=path.name):
+                alternative = train.load_configuration(path)
+                reference = deepcopy(self.cfg)
+                reference['protocol'] = alternative['protocol']
+                reference['loss_weights'] = alternative['loss_weights']
+                self.assertEqual(reference, alternative)
+                self.assertEqual(alternative['loss_weights'], weights)
+                with mock.patch.object(train, 'sha256', return_value=NUSCENES_VEHICLE_SHA256), \
+                     mock.patch('cross_view_transformer.common.setup_model_module', return_value=object()):
+                    _, native = train.build_module(alternative, 'verified-nuscenes-fixture')
+                self.assertEqual(native['experiment']['protocol'], alternative['protocol'])
+                self.assertEqual(native['loss']['vehicle_weight'], weights['vehicle'])
+                self.assertEqual(native['loss']['lane_weight'], weights['lane'])
+                for key, value in [('loss_weights', {'vehicle': 1., 'lane': 1.}),
+                                   ('total_updates', 75001), ('seed', 2023)]:
+                    changed = deepcopy(alternative)
+                    changed[key] = value
+                    with self.assertRaisesRegex(ValueError, 'Locked B.C protocol'):
+                        train.validate_config(changed)
+
+    def test_weighted_loss_and_shared_gradient(self):
+        for path in (VEHICLE70_PROFILE, VEHICLE90_PROFILE):
+            with self.subTest(path=path.name):
+                cfg = train.load_configuration(path)
+                module, _, _ = model(cfg)
+                data = batch()
+                prediction = module(data)
+                total, terms = module.loss_func(prediction, data)
+                vehicle = cfg['loss_weights']['vehicle']
+                lane = cfg['loss_weights']['lane']
+                self.assertTrue(torch.allclose(total, vehicle * terms['vehicle'] + lane * terms['lane']))
+                shared = module.backbone.cvt.encoder[0].weight
+                vehicle_gradient = torch.autograd.grad(terms['vehicle'], shared, retain_graph=True)[0]
+                lane_gradient = torch.autograd.grad(terms['lane'], shared, retain_graph=True)[0]
+                total.backward()
+                self.assertTrue(torch.allclose(shared.grad, vehicle * vehicle_gradient + lane * lane_gradient,
+                                               rtol=1e-5, atol=1e-6))
+
+    def test_weighted_checkpoint_identity_and_cross_protocol_rejection(self):
+        for path, expected_protocol in ((VEHICLE70_PROFILE, train.VEHICLE70_PROTOCOL),
+                                        (VEHICLE90_PROFILE, train.VEHICLE90_PROTOCOL)):
+            with self.subTest(path=path.name), tempfile.TemporaryDirectory() as directory:
+                cfg = train.load_configuration(path)
+                module, optimizer, scheduler = model(cfg)
+                train.train_update(module, optimizer, scheduler, batch())
+                identity = deepcopy(self.identity)
+                identity['configuration'] = cfg
+                checkpoint = train.save_checkpoint(directory, module, optimizer, scheduler,
+                                                   CameraBatchSampler(), identity, {}, 1)
+                self.assertEqual(train.verify_checkpoint(checkpoint, identity)['stage1_bc']['protocol'],
+                                 expected_protocol)
+                restored, opt, schedule = model(cfg)
+                self.assertEqual(train.restore_checkpoint(checkpoint, restored, opt, schedule,
+                                                          CameraBatchSampler(), identity)[0], 1)
+                original, original_opt, original_schedule = model(self.cfg)
+                with self.assertRaisesRegex(ValueError, 'identity differs'):
+                    train.restore_checkpoint(checkpoint, original, original_opt, original_schedule,
+                                             CameraBatchSampler(), self.identity)
+                other_path = VEHICLE90_PROFILE if path == VEHICLE70_PROFILE else VEHICLE70_PROFILE
+                other_cfg = train.load_configuration(other_path)
+                other_identity = deepcopy(identity)
+                other_identity['configuration'] = other_cfg
+                other_model, other_opt, other_schedule = model(other_cfg)
+                with self.assertRaisesRegex(ValueError, 'identity differs'):
+                    train.restore_checkpoint(checkpoint, other_model, other_opt, other_schedule,
+                                             CameraBatchSampler(), other_identity)
+
     def test_all_requested_replay_controls_must_pass(self):
         names = ['restore_before_update', 'recovery', 'control_restore_before_update',
                  'same_object_repeat', 'control_vs_uninterrupted']

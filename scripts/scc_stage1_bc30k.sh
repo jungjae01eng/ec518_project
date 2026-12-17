@@ -10,12 +10,20 @@
 set -euo pipefail
 
 MODE="${1:-}"
-[[ "$MODE" = qualify || "$MODE" = train || "$MODE" = recovery-study || "$MODE" = train-reviewed ]] || { echo 'Usage: qsub ... scc_stage1_bc30k.sh qualify|train|recovery-study|train-reviewed' >&2; exit 2; }
+[[ "$MODE" = qualify || "$MODE" = train || "$MODE" = recovery-study || "$MODE" = train-reviewed || "$MODE" = train-ablation ]] || { echo 'Usage: qsub ... scc_stage1_bc30k.sh qualify|train|recovery-study|train-reviewed|train-ablation' >&2; exit 2; }
 if [[ "$MODE" = train-reviewed ]]; then
   : "${EC518_RECOVERY_REVIEW:?Absolute path to the separately reviewed admission}"
   : "${EC518_RECOVERY_REVIEW_SHA256:?Pin the reviewed receipt before submission}"
   [[ "$EC518_RECOVERY_REVIEW" = /* && "$EC518_RECOVERY_REVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]
   printf '%s  %s\n' "$EC518_RECOVERY_REVIEW_SHA256" "$EC518_RECOVERY_REVIEW" | sha256sum --quiet -c -
+fi
+if [[ "$MODE" = train-ablation ]]; then
+  : "${EC518_ABLATION_PROFILE:?Use one locked 70/30 or 90/10 profile}"
+  : "${EC518_BASELINE_REVIEW:?Pinned historical functional-recovery decision}"
+  : "${EC518_BASELINE_REVIEW_SHA256:?Historical decision SHA-256}"
+  [[ "$EC518_ABLATION_PROFILE" = vehicle_lane_stage1_bc30k_70_30_v1 || "$EC518_ABLATION_PROFILE" = vehicle_lane_stage1_bc30k_90_10_v1 ]]
+  [[ "$EC518_BASELINE_REVIEW" = /* && "$EC518_BASELINE_REVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]
+  printf '%s  %s\n' "$EC518_BASELINE_REVIEW_SHA256" "$EC518_BASELINE_REVIEW" | sha256sum --quiet -c -
 fi
 : "${JOB_ID:?Submit with qsub}"
 : "${CUDA_VISIBLE_DEVICES:?Use the scheduler-assigned GPU}"
@@ -83,6 +91,10 @@ Path(sys.argv[1]).write_text(json.dumps(result, indent=2) + '\n')
 print(json.dumps(result), flush=True)
 PY
 CONFIG=av_rig_design/configs/vehicle_lane_stage1_bc.yaml
+if [[ "$MODE" = train-ablation ]]; then
+  CONFIG="av_rig_design/configs/$EC518_ABLATION_PROFILE.yaml"
+  test -f "$CONFIG"
+fi
 BASE=(--config "$CONFIG" --initializer "$EC518_NUSCENES_CHECKPOINT")
 DATA=(--b-root "$EC518_B_TRAIN" --c-root "$EC518_C_TRAIN" --val-root "$EC518_VAL_ROOT")
 if [[ -n "${EC518_VAL_MANIFEST_SHA256:-}" ]]; then
@@ -237,6 +249,76 @@ elif [[ "$MODE" = train-reviewed ]]; then
   # Separate admission for the reviewed A100 study. Historical gates stay unchanged.
   "$EC518_PYTHON" -B scripts/scc_stage1_bc_review.py verify \
     --review "$EC518_RECOVERY_REVIEW" --sha256 "$EC518_RECOVERY_REVIEW_SHA256" --job-dir "$JOB_DIR"
+elif [[ "$MODE" = train-ablation ]]; then
+  # Reuse historical capacity/recovery rationale; check this new objective on
+  # real B+C data and verify its own fresh-process restore before fitting.
+  "$EC518_PYTHON" -B - "$EC518_BASELINE_REVIEW" <<'PYREVIEW'
+import json, sys
+receipt = json.load(open(sys.argv[1]))
+assert receipt['protocol'] == 'bc30k_reviewed_functional_recovery_v1'
+assert receipt['decision'] == 'GO' and receipt['numerical_equivalence'] == 'unqualified'
+assert receipt['historical_screen'] == 'no_go'
+PYREVIEW
+  QUALIFY=("${BASE[@]}" --b-root "$EC518_B_TRAIN" --c-root "$EC518_C_TRAIN"
+           --admission "$JOB_DIR/admission/admission.json" --device cuda --updates 3)
+  "$EC518_PYTHON" -B -m av_rig_design.perception.stage1_qualification "${QUALIFY[@]}" \
+    --phase stress --max-lr --output "$JOB_DIR/six-camera-max-lr"
+  "$EC518_PYTHON" -B -m av_rig_design.perception.stage1_qualification "${QUALIFY[@]}" \
+    --phase reference --output "$JOB_DIR/reference"
+  "$EC518_PYTHON" -B -m av_rig_design.perception.stage1_qualification "${QUALIFY[@]}" \
+    --phase split --output "$JOB_DIR/split"
+  "$EC518_PYTHON" -B -m av_rig_design.perception.stage1_qualification "${QUALIFY[@]}" \
+    --phase resume --resume "$JOB_DIR/split/checkpoint-00000001" --output "$JOB_DIR/resumed"
+  "$EC518_PYTHON" -B - "$JOB_DIR" "$CONFIG" "$EC518_BASELINE_REVIEW_SHA256" <<'PYABLATION'
+import json, math, sys
+from pathlib import Path
+from av_rig_design.perception import stage1_training as train
+from av_rig_design.perception.stage1_qualification import read_state
+root, profile, baseline_sha = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+read = lambda name: json.loads((root / name / 'phase.json').read_text())
+admission = json.loads((root / 'admission/admission.json').read_text())
+cfg = train.load_configuration(profile)
+identity = admission['identity']
+assert admission['status'] == 'admitted_without_training' and admission['native_decode']['status'] == 'passed'
+assert identity['configuration'] == cfg and identity['source_sha256'] == train.source_identity()
+assert identity['numerical_backend'] == train.numerical_backend()
+assert cfg['protocol'] in (train.VEHICLE70_PROTOCOL, train.VEHICLE90_PROTOCOL)
+stress, reference, split, resumed = (read(name) for name in
+    ('six-camera-max-lr', 'reference', 'split', 'resumed'))
+assert len({row['process_token'] for row in (stress, reference, split, resumed)}) == 4
+for name, row in zip(('six-camera-max-lr', 'reference', 'split', 'resumed'),
+                     (stress, reference, split, resumed)):
+    assert row['status'] == 'passed' and row['identity'] == identity and row['device'] == 'cuda'
+    assert not (root / name / 'INCOMPLETE').exists()
+    assert all(math.isfinite(update['loss']) and all(math.isfinite(x) for x in update['losses'].values())
+               and math.isfinite(update['gradient_norm_before_clip'])
+               and update['scheduler_step'] == update['step'] and
+               update['optimizer_step_counts'] == [update['step']] for update in row['updates'])
+assert stress['max_lr_probe'] and len(stress['updates']) == 3
+assert all(update['cameras'] == 6 and update['physical_batch'] == 16 and update['lr'] == .004
+           and all(update['task_gradient_norms'][task]['shared'] > 0 and
+                   update['task_gradient_norms'][task][task] > 0 for task in ('vehicle', 'lane'))
+           for update in stress['updates'])
+assert [row['final_step'] for row in (reference, split, resumed)] == [3, 1, 3]
+assert reference['initial_sampler'] == split['initial_sampler']
+assert split['final_sampler'] == resumed['initial_sampler']
+assert train.compare_states(read_state(root / 'reference', reference['initial_state']),
+                            read_state(root / 'split', split['initial_state']))['bit_exact']
+assert train.compare_states(read_state(root / 'split', split['boundary_state']),
+                            read_state(root / 'resumed', resumed['initial_state']))['bit_exact']
+keys = ('step', 'sample_presentations', 'physical_batch', 'cameras', 'batch_tensor_sha256',
+        'sample_ids', 'source_datasets', 'payload_sha256', 'global_indices', 'selected_camera_indices')
+for left, right in zip(reference['updates'], split['updates'] + resumed['updates']):
+    assert all(left[key] == right[key] for key in keys), 'Matched continuation input differs'
+train.verify_checkpoint(root / 'resumed/checkpoint-00000003', identity)
+receipt = dict(status='admitted', criterion='exact_restore_and_finite_matched_continuation',
+               numerical_equivalence='unqualified', identity=identity,
+               historical_review_sha256=baseline_sha,
+               phase_sha256={name: train.sha256(root / name / 'phase.json') for name in
+                             ('six-camera-max-lr', 'reference', 'split', 'resumed')})
+train.write_json(root / 'ablation-admission.json', receipt)
+print('Separate weighted-objective admission passed:', root / 'ablation-admission.json')
+PYABLATION
 else
   : "${EC518_QUALIFICATION:?Path to successful qualification.json from this source/data/runtime}"
   "$EC518_PYTHON" -B - "$EC518_QUALIFICATION" "$JOB_DIR" <<'PY'
@@ -262,7 +344,7 @@ print('Production inputs match the qualified experiment')
 PY
 fi
 
-if [[ "$MODE" = train || "$MODE" = train-reviewed ]]; then
+if [[ "$MODE" = train || "$MODE" = train-reviewed || "$MODE" = train-ablation ]]; then
   OPTIONS=()
   if [[ -n "${EC518_RESUME:-}" ]]; then
     test -f "$EC518_RESUME/checkpoint.json"

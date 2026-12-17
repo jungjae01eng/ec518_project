@@ -19,6 +19,58 @@ from av_rig_design.perception.training import (
 
 
 class MultitaskPerceptionTest(unittest.TestCase):
+    def test_two_task_fifo_uses_each_observation_and_both_losses_without_signal(self):
+        from av_rig_design.perception.training import supervised_fifo_update
+        from av_rig_design.perception.losses import MaskedLaneLoss
+        from cross_view_transformer.losses import SigmoidFocalLoss
+
+        class IndexedPM(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.logits = nn.Parameter(torch.linspace(-.3, .4, 48).reshape(6, 2, 2, 2))
+
+            def forward(self, inputs):
+                index = int(inputs['image'][0, 0, 0, 0, 0])
+                return dict(bev=self.logits[index:index+1, :1], lane=self.logits[index:index+1, 1:])
+
+        cases = []
+        for i in range(6):
+            inputs = camera_inputs(cameras=i+1)
+            inputs['image'].fill_(i)
+            valid = torch.tensor([[[[True, False], [True, False]]]])
+            if i == 5:
+                valid[:] = False  # The loss safely handles no known cells; reward admission rejects it earlier.
+            targets = dict(vehicle_bev=torch.full((1, 1, 2, 2), float(i % 2)),
+                           lane_bev=torch.zeros(1, 1, 2, 2), lane_valid=valid)
+            cases.append(dict(inputs=inputs, targets=targets))
+        model = IndexedPM()
+        reference = deepcopy(model)
+        expected = sum((SigmoidFocalLoss(alpha=-1., gamma=2., reduction='mean')(
+            reference(c['inputs'])['bev'], c['targets']['vehicle_bev'])
+            + MaskedLaneLoss()(reference(c['inputs']), c['targets'])) / 6 for c in cases)
+        expected.backward()
+        optimizer = torch.optim.AdamW(model.parameters(), lr=.001)
+        scheduler = torch.optim.lr_scheduler.StepLR(optimizer, 10)
+        for step in range(2):
+            report = supervised_fifo_update(model, cases, optimizer, scheduler, supervision='vehicle_lane',
+                                           loss_coefficients=dict(vehicle=1., lane=1., signal=0.))
+            self.assertEqual(report['observations'], 6)
+            self.assertEqual(set(report['per_sample']), {'vehicle', 'lane'})
+            self.assertEqual(scheduler.last_epoch, step+1)
+            if step == 0:
+                torch.testing.assert_close(model.logits.grad, reference.logits.grad)
+                self.assertAlmostEqual(report['loss'], float(expected), places=6)
+            self.assertTrue((model.logits.grad[:, 0].flatten(1).abs().sum(1) > 0).all())
+            self.assertTrue((model.logits.grad[:5, 1, :, 0].abs().sum(1) > 0).all())
+            self.assertEqual(float(model.logits.grad[:, 1, :, 1].abs().sum()), 0.)
+            self.assertEqual(float(model.logits.grad[5, 1].abs().sum()), 0.)
+        state = capture_perception_training_state(model, optimizer, scheduler, 2)
+        restored = IndexedPM()
+        opt = torch.optim.AdamW(restored.parameters(), lr=.001)
+        sched = torch.optim.lr_scheduler.StepLR(opt, 10)
+        self.assertEqual(restore_perception_training_state(state, restored, opt, sched), 2)
+        torch.testing.assert_close(restored.logits, model.logits, rtol=0, atol=0)
+
     def test_vehicle_adapter_preserves_logits_without_auxiliary_parameters(self):
         native = TinyCVT().eval()
         model = VehicleOnlyPerception(native).eval()

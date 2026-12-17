@@ -25,7 +25,7 @@ from av_rig_design.pipeline.environment import MultiTaskCameraEnv
 def load_experiment_config(path, objective=None):
     """Validate the native search domain and shared protocol, with no runtime effects."""
     config = yaml.safe_load(Path(path).read_text())
-    if config.get('protocol') == 'mucar_v3_fresh_v1':
+    if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
         from av_rig_design.pipeline.fresh_experiment import validate_config
         return validate_config(config, objective)
     long_bank = config.get('protocol') == 'vehicle_bank_long_v1'
@@ -113,7 +113,7 @@ def describe_config(config):
     ranges, fixed = camera_action_spec(config['environment']['single_cam'])
     return dict(experiment=config['experiment'], objective=config['environment']['objective'],
         environment=config['environment'], ppo=config['ppo'], native_action_ranges=ranges,
-        target_protocol=(config['protocol'] if vehicle_bank or config.get('protocol') == 'mucar_v3_fresh_v1' else
+        target_protocol=(config['protocol'] if vehicle_bank or config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1') else
                          'canonical_static_lane_v1' if config.get('canonical_annotations') else 'fresh_same_frame_v1'),
         canonical_annotations=config.get('canonical_annotations'),
         fixed_mount_dimensions=dict(fixed, roll=0.), reference_camera_count=len(config['references']['fixed_rig']),
@@ -163,7 +163,7 @@ def load_run_settings(path, config):
     chunks and resumes, including decisions that produce no cameras or updates.
     The current runtime's BEV reward threshold is fixed at 0.4.
     """
-    if config.get('protocol') == 'mucar_v3_fresh_v1':
+    if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
         from av_rig_design.pipeline.fresh_experiment import load_settings
         return load_settings(path, config)
     if config['evaluation_threshold'] != .4:
@@ -275,7 +275,7 @@ def load_run_settings(path, config):
 
 def _load_components(config, settings, device):
     """Use the native PM handoff and existing live provider without connecting."""
-    if config.get('protocol') == 'mucar_v3_fresh_v1':
+    if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
         from av_rig_design.pipeline.fresh_experiment import load_components
         return load_components(config, settings, device)
     from av_rig_design.simulation.provider import CarlaCaptureProvider, ExclusiveCarlaOwner, FixedMapCarlaOwners
@@ -364,7 +364,7 @@ class _LedgerCameraEnv(MultiTaskCameraEnv):
                     pm_frozen=info.get('pm_frozen', False),
                     pm_updated_this_decision=info.get('pm_updated_this_decision', 0),
                     action=np.asarray(action).tolist(), seconds=perf_counter() - started)
-                if info.get('transition_protocol') == 'mucar_v3_fresh_v1':
+                if info.get('transition_protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
                     scene = info.get('scene_metadata') or {}
                     progress.update(cameras_before=cameras_before,
                         scene_id=scene.get('scene_id'), scene_seed=scene.get('scene_seed'),
@@ -378,9 +378,14 @@ class _LedgerCameraEnv(MultiTaskCameraEnv):
                         fifo_occupancy=len(self.fresh_fifo),
                         pm_losses=[report['loss'] for report in info.get('training', [])],
                         scheduler_steps=self.scheduler.last_epoch if self.scheduler is not None else None)
+                if self.supervision == 'vehicle_lane':
+                    progress['reward_components'] = info.get('reward_components')
+                    progress['lane_target_hashes'] = info.get('training_lane_hashes', [])
+                    progress['pm_task_losses'] = [report.get('per_sample') for report in info.get('training', [])]
                 stream.write(json.dumps(progress, allow_nan=False) + '\n')
-            print('Decision %d: %d cameras, %d PM updates, vehicle IoU %.6f' %
-                  (self.progress_offset + len(self.transitions), len(self.cameras), self.optimizer_steps, reward), flush=True)
+            metric = 'reward' if self.supervision == 'vehicle_lane' else 'vehicle IoU'
+            print('Decision %d: %d cameras, %d PM updates, %s %.6f' %
+                  (self.progress_offset + len(self.transitions), len(self.cameras), self.optimizer_steps, metric, reward), flush=True)
         return observation, reward, done, info
 
     def _capture(self, role):
@@ -408,7 +413,7 @@ def _prepare_run(config, settings, *, components=None, admission=False):
                        for key in ('panels', 'canonical_annotations', 'perception_checkpoint', 'policy_initializer')}
         initializer_hash = input_hashes['policy_initializer']
         handoff = deepcopy(getattr(perception, 'vehicle_provenance',
-                                   getattr(perception, 'stage2_provenance', {})))
+                                   getattr(perception, 'stage1_provenance', getattr(perception, 'stage2_provenance', {}))))
         if handoff.get('stage1_checkpoint_sha256', initializer_hash) != initializer_hash:
             raise ValueError('Policy initializer differs from the PM retained Stage 1 lineage')
         if handoff.get('checkpoint_sha256', input_hashes['perception_checkpoint']) != input_hashes['perception_checkpoint']:
@@ -420,13 +425,13 @@ def _prepare_run(config, settings, *, components=None, admission=False):
             total_steps=schedule['total_steps'], div_factor=10, pct_start=.3,
             final_div_factor=10, cycle_momentum=False)
         bn_adaptation = (settings.get('pm_bn_mode', 'normal')
-                         if config.get('protocol') == 'mucar_v3_fresh_v1' else 'normal')
+                         if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1') else 'normal')
         environment = _LedgerCameraEnv(perception, optimizer, scheduler, provider,
             allow_replay=fixture, loss_coefficients=config['perception']['loss_coefficients'],
             bn_adaptation=bn_adaptation,
             progress_path=(str(Path(settings['output']) / 'progress.jsonl')
-                           if config.get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1', 'mucar_v3_fresh_v1') and not admission else None),
-            record_train_iou=config.get('protocol') in ('vehicle_bank_long_v1', 'mucar_v3_fresh_v1'),
+                           if config.get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1', 'mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1') and not admission else None),
+            record_train_iou=config.get('protocol') in ('vehicle_bank_long_v1', 'mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'),
             **config['environment'])
         # Preserve the loaded encoder in every objective. Actor/critic and extra
         # policy convolutions keep their default PyTorch initialization instead
@@ -449,8 +454,12 @@ def _prepare_run(config, settings, *, components=None, admission=False):
                              'perception/training.py', 'evaluation/metrics.py',
                              'simulation/vehicle_bank_long.py',
                              'simulation/vehicle_bank_replay.py')}
-        if config.get('protocol') == 'mucar_v3_fresh_v1':
+        if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
             source_root = Path(__file__).resolve().parents[1]
+            if 'donor_protocol' in settings:
+                if handoff.get('protocol') != settings['donor_protocol']:
+                    raise ValueError('Exploratory donor protocol differs from the PM handoff')
+                provenance['donor_protocol'] = settings['donor_protocol']
             if 'pm_bn_mode' in settings:
                 from av_rig_design.pipeline.fresh_experiment import donor_bn_state_sha256
                 provenance['pm_batchnorm'] = dict(mode=settings['pm_bn_mode'],
@@ -458,8 +467,9 @@ def _prepare_run(config, settings, *, components=None, admission=False):
                     donor_checkpoint_sha256=input_hashes['perception_checkpoint'])
             provenance['fresh_scene_spec_sha256'] = _file_sha256(settings['fresh_scene'])
             if not fixture:
-                from av_rig_design.simulation.fresh import load_development_bank
-                development_bank = load_development_bank(settings['panels'])
+                from av_rig_design.pipeline.fresh_experiment import _provider_types
+                _, _, bank_loader = _provider_types(config)
+                development_bank = bank_loader(settings['panels'])
                 provenance['development_acquisition_compatibility'] = development_bank['_v3_compatibility']
             provenance['runner_source_sha256'] = {str(path.relative_to(source_root)): _file_sha256(path)
                 for package in ('pipeline', 'perception', 'camera_design', 'simulation', 'evaluation',
@@ -1250,11 +1260,16 @@ def main():
     parser.add_argument('--stop-timesteps', type=int, help='Whole-rollout stop for long vehicle preparation')
     parser.add_argument('--scene-config', help='V3 JSON fresh-scene provider configuration')
     parser.add_argument('--prepare-comparison-plan', help='Write V3 final rig comparison plan only; no capture or evaluation')
+    parser.add_argument('--evaluate-selected-rigs', help='Manually render frozen common-donor matched DEV selected rigs and count-matched controls')
     parser.add_argument('--selected-rig', help='JSON six-column camera mounts with completed selection provenance')
     parser.add_argument('--nuscenes-rig', help='Separately documented JSON rig; never silently alias fixed-six')
+    parser.add_argument('--prepare-lane-development', help='Manually capture a new qualified two-task DEV bank; never called by PPO')
     parser.add_argument('--capture-check', action='store_true', help='Manually capture two fresh V3 scenes at the fixed rig')
+    parser.add_argument('--reference-check', action='store_true',
+                        help='Manually score frozen matched DEV rig references without PPO or PM updates')
     parser.add_argument('--bank', help='Verified vehicle-bank manifest for settings preparation')
     parser.add_argument('--checkpoint', help='Native vehicle Stage 1 checkpoint for both PM and policy')
+    parser.add_argument('--donor-protocol', help='Explicitly select the profile-pinned two-task donor on fresh settings')
     parser.add_argument('--output', help='Fresh PPO output directory for settings preparation')
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=2070)
@@ -1264,7 +1279,16 @@ def main():
                         help='Explicit V3 online PM BatchNorm mode for fresh settings')
     args = parser.parse_args()
     config = load_experiment_config(args.config, args.objective)
-    if config.get('protocol') == 'mucar_v3_fresh_v1':
+    if args.donor_protocol is not None:
+        from av_rig_design.perception.cvt import V2_EXPLORATORY
+        allowed_donors = {'mucar_v3_vehicle_lane_fresh_v1': V2_EXPLORATORY,
+                          'diser_aligned_vehicle_lane_v1': config.get('perception', {}).get('stage1_donor_protocol')}
+        if not args.prepare_settings or args.donor_protocol != allowed_donors.get(config.get('protocol')):
+            parser.error('--donor-protocol requires fresh two-task --prepare-settings and the profile-pinned donor')
+    if args.reference_check and config.get('protocol') not in (
+            'mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
+        parser.error('--reference-check requires a V3 fresh-scene profile')
+    if config.get('protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
         from av_rig_design.pipeline.fresh_experiment import main_operation
         print(json.dumps(main_operation(args, config), indent=2))
         return

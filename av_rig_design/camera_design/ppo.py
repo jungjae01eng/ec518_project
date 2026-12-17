@@ -190,7 +190,9 @@ def load_multitask_checkpoint(directory, environment, device='cpu', expected_pro
     try:
         vector = DummyVecEnv([lambda: environment])
         custom_objects = None
-        if (manifest['provenance'].get('profile', {}).get('protocol') in ('vehicle_bank_v1', 'vehicle_bank_long_v1', 'mucar_v3_fresh_v1')
+        protocol = manifest['provenance'].get('profile', {}).get('protocol')
+        fresh = protocol in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1')
+        if ((fresh or protocol in ('vehicle_bank_v1', 'vehicle_bank_long_v1'))
                 and manifest['provenance'].get('scope') != 'injected_cpu_fixture'):
             # Historical policy bundles serialize the feature class under the
             # legacy `models` alias. Cloudpickle can recreate a different class
@@ -226,7 +228,7 @@ def load_multitask_checkpoint(directory, environment, device='cpu', expected_pro
             environment.optimizer, environment.scheduler, expected_provenance=saved['provenance'])
         if steps != environment.optimizer_steps:
             raise ValueError('Environment and perception optimizer counters disagree')
-        if manifest['provenance'].get('profile', {}).get('protocol') == 'mucar_v3_fresh_v1':
+        if fresh:
             draws = getattr(environment.provider, 'draw_counter', environment.fresh_nonempty_decisions)
             if draws != environment.fresh_nonempty_decisions or environment.scheduler.last_epoch != steps:
                 raise ValueError('Fresh provider, PM scheduler and decision counters disagree')

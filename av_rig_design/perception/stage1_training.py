@@ -24,6 +24,11 @@ from omegaconf import OmegaConf
 
 PROJECT = Path(__file__).resolve().parents[2]
 PROTOCOL = 'vehicle_lane_stage1_bc30k_v1'
+VEHICLE70_PROTOCOL = 'vehicle_lane_stage1_bc30k_70_30_v1'
+VEHICLE90_PROTOCOL = 'vehicle_lane_stage1_bc30k_90_10_v1'
+LOSS_WEIGHTS = {PROTOCOL: dict(vehicle=1.0, lane=1.0),
+                VEHICLE70_PROTOCOL: dict(vehicle=1.4, lane=0.6),
+                VEHICLE90_PROTOCOL: dict(vehicle=1.8, lane=0.2)}
 
 
 def sha256(path):
@@ -56,7 +61,10 @@ def load_configuration(path):
 
 def validate_config(cfg):
     """Validate a resolved protocol dictionary, also used by donor admission."""
-    expected = dict(protocol=PROTOCOL, seed=2022, train_records=30000, epochs=40,
+    protocol = cfg.get('protocol')
+    if protocol not in LOSS_WEIGHTS:
+        raise ValueError('Unknown B+C Stage 1 protocol')
+    expected = dict(protocol=protocol, seed=2022, train_records=30000, epochs=40,
                     batch_size=16, accumulate_grad_batches=1, updates_per_epoch=1875,
                     total_updates=75000, sample_presentations=1200000,
                     camera_counts=[1, 2, 3, 4, 5, 6], precision=32,
@@ -64,7 +72,7 @@ def validate_config(cfg):
                     optimizer=dict(lr=0.004, weight_decay=1.e-7),
                     scheduler=dict(max_lr=0.004, total_steps=75000, div_factor=10,
                                    final_div_factor=10, pct_start=0.3, cycle_momentum=False),
-                    loss_weights=dict(vehicle=1.0, lane=1.0))
+                    loss_weights=LOSS_WEIGHTS[protocol])
     for key, value in expected.items():
         if cfg.get(key) != value:
             raise ValueError(f'Locked B+C protocol differs: {key}')
@@ -160,10 +168,10 @@ def build_module(cfg, initializer):
     model['_target_'] = 'av_rig_design.perception.cvt.build_vehicle_lane_cvt'
     model['outputs'] = dict(bev=[0, 1], center=[1, 2])
     native = OmegaConf.create(dict(
-        experiment=dict(protocol=PROTOCOL, vehicle_initialization_checkpoint=str(Path(initializer).resolve())),
+        experiment=dict(protocol=cfg['protocol'], vehicle_initialization_checkpoint=str(Path(initializer).resolve())),
         model=model, data=dict(image=dict(h=224, w=400), bev=dict(h=200, w=200,
                               h_meters=100, w_meters=100, offset=0), label_indices=None),
-        loss=dict(vehicle_weight=1.0, lane_weight=1.0,
+        loss=dict(vehicle_weight=cfg['loss_weights']['vehicle'], lane_weight=cfg['loss_weights']['lane'],
                   vehicle={'_target_': 'cross_view_transformer.losses.BinarySegmentationLoss',
                            'alpha': -1., 'gamma': 2., 'label_indices': None},
                   lane={'_target_': 'av_rig_design.perception.losses.MaskedLaneLoss'}),
@@ -284,7 +292,8 @@ def save_checkpoint(output, module, optimizer, scheduler, sampler, identity, nat
     directory = Path(output) / f'checkpoint-{step:08d}'
     directory.mkdir(exist_ok=False)
     (directory / 'INCOMPLETE').write_text('Checkpoint write in progress\n')
-    state = dict(schema=1, protocol=PROTOCOL, identity=identity,
+    protocol = identity['configuration']['protocol']
+    state = dict(schema=1, protocol=protocol, identity=identity,
                  cursor=dict(epoch=epoch, next_batch=next_batch, optimizer_updates=step,
                              sample_presentations=step * identity['configuration']['batch_size']),
                  sampler=sampler.state_dict(), rng=rng_state(), validation=validation,
@@ -297,7 +306,7 @@ def save_checkpoint(output, module, optimizer, scheduler, sampler, identity, nat
     temporary = directory / 'training.pt.tmp'
     torch.save(payload, temporary)
     temporary.replace(directory / 'training.pt')
-    receipt = dict(schema=1, protocol=PROTOCOL, global_step=step, sha256={'training.pt': sha256(directory / 'training.pt')})
+    receipt = dict(schema=1, protocol=protocol, global_step=step, sha256={'training.pt': sha256(directory / 'training.pt')})
     write_json(directory / 'checkpoint.json', receipt)
     # Deserialize and verify immediately; a receipt alone is not proof of restore.
     check = read_checkpoint(directory)
@@ -310,11 +319,17 @@ def save_checkpoint(output, module, optimizer, scheduler, sampler, identity, nat
 def read_checkpoint(directory):
     directory = Path(directory)
     receipt = json.loads((directory / 'checkpoint.json').read_text())
-    if receipt.get('protocol') != PROTOCOL or set(receipt.get('sha256', {})) != {'training.pt'}:
+    if receipt.get('protocol') not in LOSS_WEIGHTS or set(receipt.get('sha256', {})) != {'training.pt'}:
         raise ValueError('Invalid B+C paired receipt')
     if sha256(directory / 'training.pt') != receipt['sha256']['training.pt']:
         raise ValueError('Checkpoint payload hash mismatch')
-    return torch.load(directory / 'training.pt', map_location='cpu')
+    saved = torch.load(directory / 'training.pt', map_location='cpu')
+    state = saved.get('stage1_bc', {})
+    cfg = state.get('identity', {}).get('configuration', {})
+    if (state.get('protocol') != receipt['protocol'] or cfg.get('protocol') != receipt['protocol']
+            or cfg.get('loss_weights') != LOSS_WEIGHTS[receipt['protocol']]):
+        raise ValueError('Checkpoint protocol differs from its receipt or configuration')
+    return saved
 
 
 def restore_checkpoint(directory, module, optimizer, scheduler, sampler, identity):
@@ -329,7 +344,7 @@ def restore_checkpoint(directory, module, optimizer, scheduler, sampler, identit
     epoch, batch = divmod(step, identity['configuration']['updates_per_epoch'])
     expected = dict(epoch=epoch, next_batch=batch, optimizer_updates=step,
                     sample_presentations=step * identity['configuration']['batch_size'])
-    if (state['schema'] != 1 or state['protocol'] != PROTOCOL or state['identity'] != identity
+    if (state['schema'] != 1 or state['protocol'] != identity['configuration']['protocol'] or state['identity'] != identity
             or state['cursor'] != expected or saved['epoch'] != epoch
             or not 0 <= step <= identity['configuration']['total_updates']
             or state['optimizer_parameter_names'] != optimizer_names(module, optimizer)):
@@ -388,6 +403,8 @@ def verify_checkpoint(directory, identity=None):
         raise ValueError('Checkpoint identity differs')
     cfg = state['identity']['configuration']
     validate_config(cfg)
+    if state['protocol'] != cfg['protocol']:
+        raise ValueError('Checkpoint protocol differs from its configuration')
     step = saved['global_step']
     epoch, batch = divmod(step, cfg['updates_per_epoch'])
     if state['cursor'] != dict(epoch=epoch, next_batch=batch, optimizer_updates=step,
