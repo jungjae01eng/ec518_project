@@ -1,47 +1,31 @@
-# EC518 source guide
+# MuCaR implementation guide
 
-The [main README](../README.md) contains setup and workflow commands. The six packages below own the project implementations.
+`av_rig_design` connects synchronized CARLA captures, calibrated BEV perception and PPO camera design. Run module commands from the checkout root with the [environment configured](../README.md#environment-setup).
 
-| Directory | Responsibility |
-| --- | --- |
-| [perception/](perception/README.md) | Three-task PM, supervised losses, CVT handoff and training |
-| [camera_design/](camera_design/README.md) | Camera constraints, policy features, rewards and paired checkpoints |
-| [simulation/](simulation/README.md) | CARLA, synchronization, calibration, labels and annotation contracts |
-| [data_collection/](data_collection/README.md) | Capture, deterministic scheduling, safe recovery and publication |
-| [pipeline/](pipeline/README.md) | Shared PM/PPO execution and the vehicle-only baseline |
-| [evaluation/](evaluation/README.md) | Frozen metrics and matched rig comparisons |
-| [cross_view_transformers/](cross_view_transformers/README.md) | Vendored CVT and native Lightning Stage 1/2 trainer |
-| `stablebaselines3/` | Vendored RL algorithms, including `ppo/ppo.py` |
-| `configs/` | Capture, collection and experiment profiles |
+## Execution paths
 
-The historical shared environment scores design-validation observations before fitting on separate TRAIN observations. V3 instead scores each fresh TRAIN observation before adapting on its six-observation FIFO; separate development references never enter rewards or fitting. Both paths use RGB and calibration for prediction, and PPO optimizes its policy after a completed rollout. See the [V3 protocol](pipeline/README.md#mucar-v3-fresh-scene-protocol).
+| Component | Entry points and contracts |
+|---|---|
+| [Data collection](data_collection/README.md) | `diser_dataset.py` records six calibrated RGB views per trajectory. `diser_annotations.py` builds vehicle, lane and signal targets. `workflow.py` manages the earlier variable-camera collection. |
+| [Simulation](simulation/README.md) | `provider.py` controls world ownership. `fresh.py` supplies fresh TRAIN scenes and replays development layouts. `carla.py` and `scene.py` handle native actors, sensors and measurements. |
+| [Perception](perception/README.md) | `stage1_training.py` fits and validates the two BEV heads. `stage1_donor.py` checks completed checkpoints. `model.py` and `losses.py` also support the separate three-task model. |
+| [Camera design](camera_design/README.md) | `space.py` maps actions to physical poses and FoV. `policy_features.py` encodes real views. `rewards.py` combines task scores. `ppo.py` saves and restores paired state. |
+| [Pipeline](pipeline/README.md) | `experiment.py` dispatches profiles. `fresh_experiment.py` prepares runs, evaluates reference rigs and resumes. `environment.py` scores each nonempty rig before fitting the PM. |
+| [Evaluation](evaluation/README.md) | `metrics.py` computes foreground counts and eligible signal accuracy. `references.py` supports matched, frozen comparisons. |
 
-## Root files
+The [configs](configs/) directory separates collection plans, training loss profiles and camera rewards. `vehicle_lane_stage1_bc*.yaml` controls supervised training. `mucar_v3_diser_vehicle_lane_*reward*.yaml` selects the donor and reward. All four final profiles share the [scene specification](configs/mucar_v3_diser_vehicle_lane_scene.yaml). Signal recognition belongs to the [separate Stage 2 workflow](../docs/diser_six_training.md).
 
-| File | Purpose |
-| --- | --- |
-| [__init__.py](__init__.py) | Lightweight bootstrap for bundled import roots |
-| [main.py](main.py) | Original eight auxiliary capture, calibration, count and visualization commands |
-| [collect_dataset.sh](collect_dataset.sh) | Shell launcher for `data_collection.workflow` |
-| [models.py](models.py) | Saved-name exports of `BEVModel` and `BEVFeatureExtractor` |
-| [multitask_perception.py](multitask_perception.py) | Saved-name exports of `MultiTaskPerception`, `MultiTaskLoss` and `build_multitask_from_stage1` |
-| [output_paths.py](output_paths.py) | Shared run naming, output reservation and path checks |
-| [nusccalib.json](nusccalib.json), [nuscncars.json](nuscncars.json) | Original calibration and vehicle-count reference data |
-| [requirements-baseline.lock.txt](requirements-baseline.lock.txt) | Pinned baseline installation list |
-| `README.md` | This guide |
+## Using the component
 
-Use canonical imports such as `av_rig_design.simulation.labels`. The two saved-name modules export the same canonical classes needed by supported checkpoints and Hydra signatures. They contain no second implementation or global-patch forwarding.
+The commands below inspect interfaces, print a resolved PPO profile and reproduce saved metrics without starting CARLA. Follow the [root workflow](../README.md#running-the-pipeline) for live operations.
 
-The generic `_compat.py`, old `src` namespace and redundant root wrappers are retired. Supported module commands are in the functional guides. See the [migration and change review](../docs/change_review.md#retired-module-paths) for replacements and unsupported historical import/pickle paths.
+```bash
+python -B -m av_rig_design.data_collection.diser_dataset --help
+python -B -m av_rig_design.perception.stage1_training --help
+python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/mucar_v3_diser_vehicle_lane_joint_reward.yaml
+python -B scripts/summarize_results.py
+```
 
-## Data and outputs
+Use the bundled [CVT](cross_view_transformers/) and [Stable-Baselines3](stablebaselines3/) implementations with the [runtime lock](requirements-baseline.lock.txt). The [Lightning trainer](cross_view_transformers/scripts/train.py) uses Hydra experiment profiles for native Stage 1 and Stage 2. The [Vulkan selector](../external/select_carla_vulkan_gpu.py) matches CARLA to the allocated NVIDIA device in scheduler deployments.
 
-Collection source inventories identify the current implementations. Existing source hashes remain historical audit records, while saved plans, catalogs, reviews, deterministic identities, manifests and recovery state still govern resume admission. Relocation does not rewrite provenance.
-
-Follow the [output conventions](../docs/output_conventions.md) for new runs. Canonical data and recovery logs remain under their original dataset roots, diagnostics use `outputs/archive/runs/diagnostics/`, and routine tests use temporary directories. Run names use Eastern Time, while historical and recovery timestamps remain unchanged.
-
-The [verification report](../docs/verification.md) distinguishes software checks from outstanding accuracy, GPU-continuation and native CARLA reliability work.
-
-## Acknowledgements
-
-CARLA rendering builds on work by [Jonah Philion](https://www.cs.toronto.edu/~jphilion/). Perception builds on [Cross View Transformers](https://github.com/bradyz/cross_view_transformers), and camera design builds on [DISeR](https://github.com/tzofi/diser).
+Keep [models.py](models.py) and [multitask_perception.py](multitask_perception.py) available for serialized names. [output_paths.py](output_paths.py) reserves new run directories. Restoring an experiment checks source hashes as well as weights. See [checkpoint and bank requirements](pipeline/README.md#required-external-inputs) before moving assets or changing code.

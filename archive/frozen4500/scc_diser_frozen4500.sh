@@ -1,4 +1,5 @@
 #!/bin/bash -l
+# Train the historical vehicle-only model on the frozen 4,500-record subset.
 #$ -cwd
 #$ -j y
 #$ -N ec518_frozen4500

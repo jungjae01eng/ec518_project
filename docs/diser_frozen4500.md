@@ -4,7 +4,7 @@ This completed experiment used **TRAIN-only** supervision on 4,500 frozen record
 
 - Dataset: `datasets/20261121_multitask_pretrain_25k_v2_frozen1_4500`, 4,500 independently copied and native-verified records.
 - Configuration: `av_rig_design/cross_view_transformers/config/experiment/cvt_diser_frozen4500.yaml`.
-- The launcher `scripts/scc_diser_frozen4500.sh` requested one A100 80 GB, eight slots and 48 hours. The available run artifacts establish completed training. Scheduler accounting and the allocated GPU identity remain unverified.
+- The launcher `archive/frozen4500/scc_diser_frozen4500.sh` requested one A100 80 GB, eight slots and 48 hours. The available run artifacts establish completed training. Scheduler accounting and the allocated GPU identity remain unverified.
 - Training: full nuScenes CVT initialization, fresh AdamW, standard BatchNorm, batch 16, 40 epochs, one 11,280-update OneCycle schedule. These subset/initializer choices are not a claim of matching the authors' historical run exactly.
 - Outputs: full per-epoch TRAIN loss, LR and timing in `epoch_metrics.csv/json`; full native epoch checkpoints and `checkpoints/last.ckpt`. No validation or best-checkpoint fields.
 - Resume: set `EC518_RESUME` to the prior attempt's `checkpoints/last.ckpt`, keep the same dataset and schedule, and resubmit. Interrupted unsaved work after that checkpoint is replayed.
@@ -27,18 +27,18 @@ python -B scripts/prepare_diser_frozen.py --verify \
 
 Verification must report exactly 4,500 hash-verified TRAIN records. New snapshot creation is subject to the [historical acquisition-source check](diser_six_collection.md#historical-source-compatibility).
 
-The following command submits GPU training. It requires SCC access to project `rlvn`, the retained input files, and the pinned Torch 1.11.0+cu113/Lightning 1.6.2 environment. The job independently checks its GPU and dataset before starting.
+The following command submits GPU training. It requires SCC access to a project specified by `SCC_PROJECT`, the retained input files, and the pinned Torch 1.11.0+cu113/Lightning 1.6.2 environment. The job independently checks its GPU and dataset before starting.
 
 ```bash
-qsub -P rlvn \
+qsub -P "${SCC_PROJECT:?Set the scheduler project}" \
   -v EC518_REPO,EC518_PYTHON,EC518_DATA_ROOT,EC518_NUSCENES_CHECKPOINT,EC518_TRAIN_OUT,TORCH_HOME \
-  scripts/scc_diser_frozen4500.sh
+  archive/frozen4500/scc_diser_frozen4500.sh
 ```
 
 Outputs go to a fresh run under `$EC518_TRAIN_OUT`. Check progress from the repository root with:
 
 ```bash
-python -B scripts/status_diser_frozen4500.py "$EC518_TRAIN_OUT"
+python -B archive/frozen4500/status_diser_frozen4500.py "$EC518_TRAIN_OUT"
 ```
 
 Success requires the final epoch/update counts and a complete `checkpoints/last.ckpt`. To continue an interrupted allocation, export `EC518_RESUME` with the previous checkpoint path and add `EC518_RESUME` to the submission's `-v` list. The training schedule continues from that saved state.
@@ -67,11 +67,10 @@ If the production manifest is unavailable, the script uses the retained 10k rele
 After provisioning the exact paths, activate the environment and run this CPU command. The script sets four compute threads, one interop thread and reduced process priority.
 
 ```bash
-cd /home/jungjae/project/ec518_project
-python -B scripts/evaluate_diser_town03.py
+python -B archive/frozen4500/evaluate_diser_town03.py
 ```
 
-A new full evaluation writes `outputs/archive/runs/evaluation/<timestamp>_frozen4500-town03/`. The `--smoke` option checks two records with temporary outputs and requires the same inputs. The separate Town05 VAL100 evaluator writes a fresh `<timestamp>_frozen4500-val100/` run in the same evaluation directory.
+A new full evaluation writes `outputs/archive/runs/evaluation/<timestamp>_frozen4500-town03/`. The `--smoke` option checks two records with temporary outputs and requires the same inputs. The separate [Town05 VAL100 evaluator](../archive/frozen4500/evaluate_diser_val100.py) uses the original [100-scene collection](../archive/frozen4500/collect_diser_val100.sh) and writes a fresh `<timestamp>_frozen4500-val100/` run in the same evaluation directory.
 
 The historical Town03 run retained the following files.
 

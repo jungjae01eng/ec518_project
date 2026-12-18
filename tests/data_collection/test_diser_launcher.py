@@ -17,6 +17,43 @@ from av_rig_design.data_collection import diser_25k_launcher as launcher
 from tests.data_collection.test_diser_dataset import FakeCapture, RandomCapture
 
 
+# Source inventory from the 31ff3a9 collection release. These digest fixtures
+# let the real configuration and pin checks run even in a source-only checkout.
+ADDITIONAL_SOURCE_SHA256 = {
+    'nusccalib.json': '5d31c886e873cc45b402c021fbe7c490c99eeb36ca6ebedc1f5065121c0aba46',
+    'nuscncars.json': 'c6d22396219565799c6227f7a7b74f8c9cde358c68415a994088f7c03e374cc8',
+    'data_collection/diser_capture.py': '9dbdff7e3c4148c6f00e00b8a388ac4a8648f482a5df501c12dd9441461b8fbb',
+    'data_collection/diser_annotations.py': '297bd5ef2d081ab9d316d0601eedd9f2ca33f90c91257f6abb48c16520dcedbd',
+    'data_collection/six_view_format.py': 'eaa854e8836e782e8b5ccbccf668daee37c4e0928a640633668ee6e0128d9606',
+    'data_collection/diser_dataset.py': 'cfef17c082d9f51cb49e0c0f5a8a767f75e60682e46fa18ba946b6682b944f35',
+    'data_collection/collector.py': 'eea8c5e43fde30e5d7f54316509fcb54d58631368bbfbbe22d61ae6a099e6384',
+    'data_collection/capture.py': 'e270970991fb55bc5c7d5d6a796d65c37825d35c95d731f698084bfd5cbb17a3',
+    'simulation/carla.py': 'cc6ccc093b328ed48489364f6c6c7668f965aaa834ae4c219b1dd600203086ff',
+    'simulation/scene.py': '68f992d3373176c149b05fd8f38d6aba13a060d0e31a9ec421d044e86b012235',
+    'simulation/labels.py': '1b24bc91d93137eb62761f376451545a766c48b3de93b54cae3509e9ccbee0c9',
+    'cross_view_transformers/cross_view_transformer/data/carla_dataset.py': 'ae0171b1fa1cbf002da9af69a7643684c2701bcb705e8e6e1e506372444f1692',
+    'cross_view_transformers/cross_view_transformer/data/tools.py': 'f82559e6eb51fe382c7338d70e59284dbf0db6085d1352a1483d418fd366b0ca',
+    'data_collection/diser_rigs.py': '4030dfc46983161013845193d2d318f37c4a1f5d87cd07189ea6a2b14da67be1',
+    'camera_design/space.py': '27c78eefdb4668cd930d45e091a80726c33e2c9cd7e51cd4e6e88185c39e4e5b',
+}
+
+
+def additional_protocol_fixture():
+    """Reconstruct the recorded 5k protocol without altering its production pin."""
+    def archived_checksum(path):
+        return ADDITIONAL_SOURCE_SHA256[path.relative_to(native.AV_ROOT).as_posix()]
+
+    with patch.object(native, 'checksum', side_effect=archived_checksum):
+        return launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+
+
+class CollectionSourceTests(unittest.TestCase):
+    def test_current_acquisition_sources_cannot_resume_historical_cohorts(self):
+        for config in (launcher.CONFIG, launcher.ADDITIONAL_CONFIG):
+            with self.subTest(config=config.name), self.assertRaisesRegex(ValueError, 'differ'):
+                launcher.checked_protocol(config)
+
+
 class WorkerProcessTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -197,7 +234,7 @@ class DesktopLauncherTests(unittest.TestCase):
         expected['splits']['train'].update(trials=5000, seed_offset=25000, sample_index_offset=25000)
         self.assertEqual(additional, expected)
         self.assertEqual(other_steps, steps)
-        spec, _ = launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+        spec, _ = additional_protocol_fixture()
         self.assertEqual(launcher.train_target(spec), 5000)
         self.assertEqual(native.split_manifest(spec, 'train', steps)['sample_index_offset'], 25000)
         self.args.config = launcher.ADDITIONAL_CONFIG
@@ -209,7 +246,7 @@ class DesktopLauncherTests(unittest.TestCase):
             launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
 
     def test_additional_worker_crosses_500_and_stops_at_5000_without_touching_history(self):
-        spec, steps = launcher.checked_protocol(launcher.ADDITIONAL_CONFIG)
+        spec, steps = additional_protocol_fixture()
         self.args.config = launcher.ADDITIONAL_CONFIG
         self.root.mkdir()
         (self.root/'launcher').mkdir()

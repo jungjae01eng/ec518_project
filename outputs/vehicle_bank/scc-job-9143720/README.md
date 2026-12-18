@@ -19,7 +19,7 @@ The independent panel's fixed-six IoU peaked at 25.70% at decision 1,188 and fel
 | [Decisions](decisions.csv) | Applied normalized placement gate, camera count, reward and number of perception updates performed on each decision. The gate is the clipped action supplied to the environment. |
 | [Rollouts](rollouts.csv) | PPO metrics, camera-count distributions, episode endpoints and target diversity for all 278 rollouts, including the two preflight rollouts |
 | [Terminal rigs](terminal-rigs.csv) | One row per mounted camera at episode end. Empty rigs are recorded in the decisions table. |
-| [Paired checkpoints](checkpoints.csv) | Bundle path relative to the repository root on bu-desktop and SHA-256 of both members of each of the 51 bundles |
+| [Paired checkpoints](checkpoints.csv) | Bundle path relative to the repository root in the external archive and SHA-256 of both members of each of the 51 bundles |
 | [Executed configuration](config.yaml) | Decoded vehicle-only profile, PPO hyperparameters, perception optimizer schedule, resume step and input hashes |
 
-On bu-desktop the verified final bundle is `outputs/archive/scc/scc-job-9143720/full5004-replayfix1/checkpoint-00005004/`. Its policy and perception state are needed together for a training resume.
+The archived final bundle is `outputs/archive/scc/scc-job-9143720/full5004-replayfix1/checkpoint-00005004/`. Its policy and perception state are needed together for a training resume.

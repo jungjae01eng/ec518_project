@@ -1,114 +1,41 @@
-# Simulation
+# CARLA simulation and labels
 
-## Overview
+The [DISeR-aligned two-task profile](../configs/mucar_v3_diser_vehicle_lane_scene.yaml) uses separate rendering-enabled CARLA 0.9.15 worlds for TRAIN and development. The [pipeline](../pipeline/README.md) connects to two already running servers. The process that starts each server remains responsible for shutting it down. One provider at a time controls synchronous ticks on each world. The [offline collector](../data_collection/README.md) has a separate server lifecycle.
 
-This component owns CARLA scene acquisition, exact-frame RGB and calibration, vehicle/lane annotations, and simulator cleanup. MuCaR V3 uses fresh **vehicle-only TRAIN** scenes; the historical shared multi-task and finite-bank paths remain available under their recorded protocols.
+## Online scene protocol
 
-## Files
+| Role | Scene source | Use |
+| --- | --- | --- |
+| TRAIN | Fresh Town03_Opt road waypoints with 15 admitted NPCs, Autopilot and randomized weather | Score each nonempty rig before online perception updates. |
+| Development | Four fixed Town05_Opt layouts with recorded NPC geometry and immutable target masks | Probe rigs on matched layouts outside the training buffer. |
+| TEST | Town04_Opt, reserved | No selected-rig test result is claimed. |
 
-| File | Responsibility |
-| --- | --- |
-| [carla.py](carla.py) | CARLA client, bounded ego spawning, synchronized sensor reads and owned-actor cleanup |
-| [scene.py](scene.py) | Weather, NPC placement, Traffic Manager preparation and scene setup |
-| [fresh.py](fresh.py) | V3 fresh TRAIN provider, scene RNG/checkpoint state and pinned development-bank reader |
-| [provider.py](provider.py) | Exclusive world ownership and matched historical capture panels |
-| [vehicle_bank.py](vehicle_bank.py), [vehicle_bank_long.py](vehicle_bank_long.py) | Historical finite-bank capture/replay and integrity checks |
-| [contracts.py](contracts.py) | Rig, frame, partition and annotation-lineage admission |
-| [labels.py](labels.py), [annotations.py](annotations.py) | Vehicle/lane geometry, governing signals and canonical annotation artifacts |
-| [calibration.py](calibration.py), [visualization.py](visualization.py) | Explicit-destination exports and saved-capture inspection |
-| [vehicle_annotation.py](vehicle_annotation.py), [mesh.py](mesh.py) | Original projection helpers and optional mesh mounting |
+[FreshDiserVehicleLaneProvider](fresh.py) draws scenes from a checkpointed random stream. It permits eight ego-spawn attempts with 0.10 m ego clearance and 0.05 m NPC clearance. With zero extra warmup, capture follows one synchronized tick. Each frame records the actual weather, actor geometry, camera poses and label provenance. Restoring the RNG state does not guarantee identical rendered pixels.
 
-## Implementation
+Development admission checks the source inventory, manifest, completion receipt and NPZ hashes. Replay verifies actor geometry and the exact vehicle target. A single changed lane-paint cell must touch another painted cell in the opposite mask. Larger or isolated changes fail. Scoring always uses the saved paint and validity masks. Keep the source files listed by `_lane_development_sources` byte-identical to replay an existing bank.
 
-### V3 scene lifecycle
+The earlier vehicle-only provider uses nine development layouts and reserves Town01_Opt. The [historical three-task architecture](../../docs/architecture.mmd) uses reviewed approaches and signal labels. Their artifacts and label definitions differ from the two-task protocol.
 
-`FreshCarlaProvider` borrows an already loaded, empty, asynchronous, rendering-enabled world. It owns ticking while connected and never admits development data as TRAIN. Defaults are TRAIN `Town03_Opt:2070`, development `Town05_Opt:2080`, reserved TEST `Town01_Opt`, and Traffic Manager port `8070`; use the [pipeline guide](../pipeline/README.md#mucar-v3-fresh-scene-protocol) for startup and readiness checks.
-
-Each nonempty camera decision requests one new scene using a separate checkpointed scene RNG. Scene construction uses ordinary ego/NPC Autopilot, 15 requested NPCs, randomized identities/poses and the DISeR preset weather mixture. Zero additional warmup frames means capture after one synchronized tick, not a settled traffic trajectory. Actual counts, poses, blueprints, weather, frame IDs and vehicle-target hashes are recorded. V3 targets include NPC vehicles only, excluding ego and static map vehicles.
-
-The current V3 protocol uses **0.10 m ego clearance**, **0.05 m NPC clearance**, and **eight total ego-spawn attempts**. Only a spawn-collision error permits another generated waypoint from the same scene random stream; other errors propagate. Selected, projected and requested transforms, rejected attempts, and the accepted synchronized pose are recorded. Exhaustion fails the capture without creating a PPO transition or PM update. The earlier 24-scene admission diagnostic allowed 12 attempts; live corrected PPO18/PPO36 used eight.
-
-Before constructing Traffic Manager, the client cooks a private temporary cache for the admitted map. It never overwrites shared/shipped caches. Cache/map hashes enter capture metadata. The private directory survives provider close because native TM state is process-global; do not remove it while the learner is alive or run concurrent fresh providers in one process. A restored learner prepares its own cache.
-
-Cleanup destroys task-created sensors/actors and restores borrowed world settings and weather. It attempts restoration on failure and preserves the primary exception. The experiment runner separately requires successful logger and environment cleanup before declaring the run complete. Live normal-BN PPO18/PPO36 verified restoration; offline fixture tests do not establish future CARLA reliability or identical pixels after checkpoint recovery.
-
-### Geometry and labels
+## Geometry and supervision
 
 | Frame | Axes |
 | --- | --- |
-| CARLA world/ego | x forward, y right, z up |
-| CVT model ego | x forward, y left, z up |
+| CARLA world and ego | x forward, y right, z up |
+| CVT ego | x forward, y left, z up |
 | Camera optical | x right, y down, z forward |
 
-Calibration uses measured sensor poses and image dimensions. RGB, actor snapshot, calibration and labels must refer to the same admitted frame; stale/future sensor callbacks are rejected. The vehicle/lane BEV grid is 200×200 over 100×100 m at 0.5 m/cell. In CARLA ego coordinates, rows follow `100 - 2*x`, columns `100 + 2*y`. Forward is up and right is right. Camera translations are metres; angles are degrees, with roll fixed at zero. Bounds live in [camera_design/space.py](../camera_design/space.py).
+The 200 × 200 BEV grid covers 100 × 100 metres. In ego coordinates, row = 100 − 2x and column = 100 + 2y. Forward maps up and right maps right. [Camera bounds](../camera_design/space.py) use metres and degrees, with zero roll.
 
-The separate multi-task collection path derives lane positives from semantic paint and calibrated depth; reviewed full-cell negative support determines `lane_valid`. Governing-signal association uses ego-lane topology independently of camera placement. An eligible signal remains eligible outside camera view. Teachers, actor state and signal metadata supervise/score outputs; model inputs remain RGB and calibration. These lane/signal acquisition features do **not** imply completed multi-task V3 PPO.
+The two-task vehicle mask contains non-ego NPC footprints. An independent overhead teacher provides semantic paint and calibrated depth for the [lane-marking decoder](../data_collection/diser_annotations.py). Cells without reliable evidence remain unknown. RGB and calibration are the only model inputs. The earlier [signal association](labels.py) uses ego-lane geometry independently of camera visibility.
 
-Historical `CarlaCaptureProvider` and finite-bank replay compare actual geometry and target consistency across declared layouts. Canonical lane references are explicit, checksummed artifacts, never fallback labels for a failed capture. Preserve their original source/manifest guards.
+## Implementation and verification
 
-## Usage and verification
+- [carla.py](carla.py) and [scene.py](scene.py) manage traffic, spawn attempts, private Traffic Manager cache, frame synchronization and cleanup. Do not remove the cache while its native owner is alive.
+- [provider.py](provider.py) admits exclusive worlds and matches captured geometry. [contracts.py](contracts.py) checks frame, rig, partition and label identities.
+- [fresh.py](fresh.py) implements TRAIN capture, development bank creation and matched replay. [vehicle_bank.py](vehicle_bank.py), [vehicle_bank_long.py](vehicle_bank_long.py) and [vehicle_bank_replay.py](vehicle_bank_replay.py) preserve finite-bank experiments.
 
-Use the [root setup](../../README.md), then the [V3 pipeline commands](../pipeline/README.md#mucar-v3-fresh-scene-protocol) for capture, offline admission and execution. Fresh capture requires both exclusively allocated servers ready before the learner starts. Dataset collection instead uses its own managed server; see [data collection](../data_collection/README.md).
-
-Offline simulation regression suite, from the repository root:
+Run the offline geometry, synchronization and recovery tests from the repository root. The fixtures do not launch CARLA or verify live rendering.
 
 ```bash
-CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests/simulation -p 'test_*.py'
+CUDA_VISIBLE_DEVICES='' python -B -m unittest discover -s tests/simulation -t .
 ```
-
-This command exercises fixture-based acquisition/geometry contracts without launching CARLA; it is not a live rendering check. Export writers require explicit destinations. Optional mesh mode requires separately installed Open3D and caller-supplied `tesla_mesh.obj`; it is not used by the V3 vehicle profile.
-
-## Related documentation
-
-- [Dataset formats and provenance](../../datasets/README.md)
-- [Output conventions](../../docs/output_conventions.md)
-- [Historical collection compatibility](../../docs/diser_six_collection.md#historical-source-compatibility)
-
-<details>
-<summary>Shared historical multi-task architecture (V3 TRAIN-reward flow is described above)</summary>
-
-<!-- BEGIN EC518 ARCHITECTURE -->
-```mermaid
-%% Canonical README diagram. Run python docs/update_architecture.py --write after editing.
-flowchart TB
-    SIM["CARLA scenes and labels"]
-    DATA["Dataset collection<br/>saved TRAIN / VAL / TEST"]
-    STAGES["Supervised training<br/>Stage 1 vehicle CVT → Stage 2 three-task PM"]
-    PM["PM inference<br/>RGB + calibration → vehicle / lane / signal"]
-    CD["Camera Designer<br/>camera rig actions"]
-    LOOP["Shared execution<br/>separate DV then TRAIN captures"]
-    SCORE["Frozen DV scoring<br/>vehicle / signal / joint reward"]
-    FIT["TRAIN-only PM updates<br/>all three supervised losses"]
-    PPO["PPO policy updates<br/>after a completed rollout"]
-    EVAL["Held-fixed DV comparisons<br/>fixed / random / supplied rigs"]
-    FINAL["Common-initializer adaptation → TEST<br/>pending research workflow"]
-
-    SIM --> DATA
-    DATA -->|TRAIN only| STAGES
-    STAGES -->|initial weights| PM
-    CD -->|rig| LOOP
-    LOOP -->|apply rig and capture| SIM
-    SIM -->|RGB, calibration and separate targets| LOOP
-    LOOP -->|DV RGB and calibration| PM
-    PM -->|DV predictions| SCORE
-    LOOP -->|DV targets| SCORE
-    SCORE -->|reward, then fit| FIT
-    LOOP -->|TRAIN inputs and targets| FIT
-    FIT -->|updated PM weights| PM
-    FIT -->|rewarded transitions| PPO
-    PPO -->|updated policy| CD
-    LOOP -->|next DV RGB + calibration| CD
-    PM -->|frozen predictions| EVAL
-    EVAL -. selected rig .-> FINAL
-    STAGES -. common initializer .-> FINAL
-    DATA -. held-out TEST .-> FINAL
-
-    classDef default fill:#edf0f3,stroke:#8a929b,color:#35404c
-    classDef focus fill:#173e68,stroke:#0d2947,color:#ffffff
-    classDef pending fill:#edf0f3,stroke:#8a929b,color:#35404c,stroke-dasharray:5 4
-    class FINAL pending
-    class SIM focus
-```
-<!-- END EC518 ARCHITECTURE -->
-
-</details>

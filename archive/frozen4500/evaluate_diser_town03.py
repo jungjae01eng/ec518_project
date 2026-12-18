@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 FIRST_RECORD, LAST_RECORD = 4500, 6999
 CPU_THREADS = 4
 

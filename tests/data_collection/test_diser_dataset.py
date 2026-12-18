@@ -1,3 +1,4 @@
+"""Verify six-view trial admission, calibration, synchronization and interrupted writes."""
 import copy
 from contextlib import contextmanager
 from pathlib import Path

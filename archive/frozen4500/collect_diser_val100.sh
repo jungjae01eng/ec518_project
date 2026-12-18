@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Run manually when the desktop simulator and production collector are idle.
+# Collect the historical 100-scene validation cohort while other CARLA jobs are idle.
 set -euo pipefail
-repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo"
 python="${EC518_PYTHON:-$repo/.venv/bin/python}"
 output="$repo/datasets/20261121_multitask_pretrain_25k_v2_val100"

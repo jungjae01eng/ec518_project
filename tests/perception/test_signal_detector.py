@@ -1,3 +1,5 @@
+"""Check signal candidate mining, ranking, association and color scoring on synthetic data."""
+
 import unittest
 from pathlib import Path
 import sys

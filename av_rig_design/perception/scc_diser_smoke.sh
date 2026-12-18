@@ -1,4 +1,5 @@
 #!/bin/bash -l
+# Verify the fixed-six pilot and run one Stage 1 update on an allocated A100.
 #$ -cwd
 #$ -j y
 #$ -l gpus=1,gpu_type=A100,gpu_memory=80G,h_rt=01:00:00

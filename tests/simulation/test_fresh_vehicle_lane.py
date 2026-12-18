@@ -15,7 +15,7 @@ from av_rig_design.simulation.fresh import (
     FreshVehicleLaneProvider, FreshVehicleLaneDevelopmentProvider,
     load_vehicle_lane_development_bank, prepare_vehicle_lane_development_bank,
 )
-from av_rig_design.simulation.labels import build_lane_bev, build_vehicle_bev, static_vehicle_boxes_to_ego
+from av_rig_design.simulation.labels import build_vehicle_bev, static_vehicle_boxes_to_ego
 from tests.fixtures.geometry import box
 
 RIG = [[0., 0., 1.5, 0., 0., 90.]]

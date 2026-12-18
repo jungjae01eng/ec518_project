@@ -4,7 +4,7 @@
 > **Reference date:** December 13, 2026
 > **Intended audience:** EC518 teammates, researchers, and coding agents working on the same repository
 > **Purpose:** Explain what comes from DISeR, what MuCaR changed, why those changes were made, what has been verified, and what remains experimental.
-> **Repository location:** `document.md` at the repository root. This is a technical reference, **not** an executable configuration or a replacement for [README.md](README.md).
+> **Historical scope.** This snapshot predates the completed B+C training and four-run comparison. Follow the [current instructions](../../README.md) for execution.
 
 **Evidence policy.** This reference incorporates the independent December 13 review of the current MuCaR execution paths, configurations and saved experimental evidence. DISeR claims distinguish the paper, supplement and preserved source attributed to commit `a49fe9c0f42eb613f27eec0b91fe86dbf1b05655`, with selected pinned public-source corroboration; the entire preserved mirror was not freshly hash-compared against GitHub. The document correction did not rerun experiments. Before execution, verify the actual checkout/deployment identity and referenced receipts. A *planned* workflow is not an executable or validated result.
 
@@ -74,14 +74,14 @@
 
 | Stage | Principal design | Main finding | What the finding **does not** prove | Results directory |
 |---|---|---|---|---|
-| MuCaR V1, frozen4500 | Pretrained nuScenes CVT, six-camera, vehicle-only supervised fit | Completed supervised baseline; reported same-town vehicle IoU `43.57%` at `0.4` on a particular held-out cohort | Not a PPO-selected-rig TEST score | [outputs/mucar_v1/01-frozen4500/](outputs/mucar_v1/01-frozen4500/) |
-| MuCaR V1 scratch10k / Stage 2 | Scratch vehicle donor, then vehicle/lane/signal investigations | Established donor and multi-task training artifacts | No validated end-to-end V3 multi-task PPO | [outputs/mucar_v1/02-stage1-10k/](outputs/mucar_v1/02-stage1-10k/) through [04-signal-finetune/](outputs/mucar_v1/04-signal-finetune/) |
-| MuCaR V1 original PPO | Fixed canonical panels, red/yellow/green traffic-signal phases, repeated vehicle arrangement | Step-3852 PM showed vehicle-template memorization; optional-camera run completed to 5,004 decisions; fixed-six series to 24,732 in accessible snapshot | Repeated labels do not, by themselves, prove why the policy chose one camera | [outputs/mucar_v1/05-ppo/](outputs/mucar_v1/05-ppo/) and [outputs/ppo_diagnostics/](outputs/ppo_diagnostics/) |
-| MuCaR V2 | Expanded vehicle/lane training and signal-localization diagnostics, including SCC job `9120376` | Preserved multi-task-capable implementation and research controls | V2 outputs do not automatically validate V3 online multi-task training | [outputs/mucar_v2/](outputs/mucar_v2/) |
-| Corrected 60-layout PPO | Fixed bank of 60 TRAIN layouts, six sampled TRAIN cases per nonempty decision, three fixed reward layouts | SCC job `9143720` completed 5,004 decisions; 29,526 PM updates; multiple-camera terminal episode rigs | Strong development generalization, fresh-scene training, or untouched TEST performance | [outputs/vehicle_bank/](outputs/vehicle_bank/) |
+| MuCaR V1, frozen4500 | Pretrained nuScenes CVT, six-camera, vehicle-only supervised fit | Completed supervised baseline; reported same-town vehicle IoU `43.57%` at `0.4` on a particular held-out cohort | Not a PPO-selected-rig TEST score | [outputs/mucar_v1/01-frozen4500/](../../outputs/mucar_v1/01-frozen4500/) |
+| MuCaR V1 scratch10k / Stage 2 | Scratch vehicle donor, then vehicle/lane/signal investigations | Established donor and multi-task training artifacts | No validated end-to-end V3 multi-task PPO | [outputs/mucar_v1/02-stage1-10k/](../../outputs/mucar_v1/02-stage1-10k/) through [04-signal-finetune/](../../outputs/mucar_v1/04-signal-finetune/) |
+| MuCaR V1 original PPO | Fixed canonical panels, red/yellow/green traffic-signal phases, repeated vehicle arrangement | Step-3852 PM showed vehicle-template memorization; optional-camera run completed to 5,004 decisions; fixed-six series to 24,732 in accessible snapshot | Repeated labels do not, by themselves, prove why the policy chose one camera | [outputs/mucar_v1/05-ppo/](../../outputs/mucar_v1/05-ppo/) and [outputs/ppo_diagnostics/](../../outputs/ppo_diagnostics/) |
+| MuCaR V2 | Expanded vehicle/lane training and signal-localization diagnostics, including SCC job `9120376` | Preserved multi-task-capable implementation and research controls | V2 outputs do not automatically validate V3 online multi-task training | [outputs/mucar_v2/](../../outputs/mucar_v2/) |
+| Corrected 60-layout PPO | Fixed bank of 60 TRAIN layouts, six sampled TRAIN cases per nonempty decision, three fixed reward layouts | SCC job `9143720` completed 5,004 decisions; 29,526 PM updates; multiple-camera terminal episode rigs | Strong development generalization, fresh-scene training, or untouched TEST performance | [outputs/vehicle_bank/](../../outputs/vehicle_bank/) |
 | MuCaR V3 | Fresh TRAIN scenes, current-scene reward/observation, six-item FIFO, two full-buffer PM updates | Normal-BN PPO18 and PPO36 recovery passed in CARLA; frozen-BN option passed offline tests | SCC CUDA, long-run convergence, or vehicle+lane PPO success | Local raw evidence under `outputs/archive/runs/`; compact `outputs/mucar_v3/` may be added |
 
-**Avoid a naming mistake:** Versioned [outputs/](outputs/) folders are *experiment histories*. Git branches are *source-development histories*. `mucar_v3` is a branch on the existing codebase, not a second independent MuCaR implementation. `diser-repro` is an earlier collection/pretraining reference and should not be merged wholesale.
+**Avoid a naming mistake:** Versioned [outputs/](../../outputs/) folders are *experiment histories*. Git branches are *source-development histories*. `mucar_v3` is a branch on the existing codebase, not a second independent MuCaR implementation. `diser-repro` is an earlier collection/pretraining reference and should not be merged wholesale.
 
 ### 2.1 Observed Limitations of Historical Fixed-Layout PPO
 
@@ -163,7 +163,7 @@ flowchart TD
 
 At decision `t`, the rollout buffer stores **the preceding policy observation** `s_t`, the **raw sampled action** `a_t`, reward `r_t`, episode-start flag, value estimate and original log probability. The executed action is clipped to the environment bounds before decoding; it is distinct from the raw action used by PPO's likelihood ratio. The buffer does **not** independently store a next-observation field for each record. The vector environment's returned observation becomes `_last_obs`, the next policy input.
 
-For a nonterminal nonempty decision, that returned observation contains the newly captured TRAIN RGB/calibration. At terminal decision six, `DummyVecEnv` puts the environment's final observation into `info['terminal_observation']`, calls `reset()`, and returns the empty-rig reset observation instead. Reset clears cameras and episode steps while retaining PM, optimizer/scheduler, FIFO and scene-sampler progression. The next episode's action is therefore based on the reset observation, not the preceding terminal capture. See the [PPO collector](av_rig_design/stablebaselines3/common/on_policy_algorithm.py), [vector environment](av_rig_design/stablebaselines3/common/vec_env/dummy_vec_env.py) and [camera environment](av_rig_design/pipeline/environment.py).
+For a nonterminal nonempty decision, that returned observation contains the newly captured TRAIN RGB/calibration. At terminal decision six, `DummyVecEnv` puts the environment's final observation into `info['terminal_observation']`, calls `reset()`, and returns the empty-rig reset observation instead. Reset clears cameras and episode steps while retaining PM, optimizer/scheduler, FIFO and scene-sampler progression. The next episode's action is therefore based on the reset observation, not the preceding terminal capture. See the [PPO collector](../../av_rig_design/stablebaselines3/common/on_policy_algorithm.py), [vector environment](../../av_rig_design/stablebaselines3/common/vec_env/dummy_vec_env.py) and [camera environment](../../av_rig_design/pipeline/environment.py).
 
 ### 3.4 Shapes and semantics
 
@@ -177,7 +177,7 @@ For a nonterminal nonempty decision, that returned observation contains the newl
 | Lane BEV + validity | Existing multi-task target format | **No** | Mask unknown cells; don't invent online lane labels |
 | Traffic-signal labels | Existing R/Y/G target format | **No** | Governing-signal supervision requires eligibility and matching scene semantics |
 
-PM inputs contain only the `N` genuine views. The environment stores policy RGB as `[1,6,3,224,400]`, K as `[1,6,3,3]`, E as `[1,6,4,4]`, plus actual camera count `[1]`; the vector environment adds its environment batch axis. Unused RGB slots are zero and calibration slots identity matrices. The [policy extractor](av_rig_design/camera_design/policy_features.py) removes the singleton capture axis, groups minibatch entries by actual camera count and excludes padded views. Padding is storage, not an additional physical camera. The [capture implementation](av_rig_design/simulation/carla.py) records measured ego-to-camera calibration and separate synchronized world poses.
+PM inputs contain only the `N` genuine views. The environment stores policy RGB as `[1,6,3,224,400]`, K as `[1,6,3,3]`, E as `[1,6,4,4]`, plus actual camera count `[1]`; the vector environment adds its environment batch axis. Unused RGB slots are zero and calibration slots identity matrices. The [policy extractor](../../av_rig_design/camera_design/policy_features.py) removes the singleton capture axis, groups minibatch entries by actual camera count and excludes padded views. Padding is storage, not an additional physical camera. The [capture implementation](../../av_rig_design/simulation/carla.py) records measured ego-to-camera calibration and separate synchronized world poses.
 
 ---
 
@@ -290,9 +290,9 @@ Online PM objective:
         backward(L_FIFO); optimizer.step(); scheduler.step()
 ```
 
-The [native evaluator](av_rig_design/evaluation/metrics.py) pools foreground TP, FP and FN across the supplied cases and computes `TP / (TP + FP + FN)`; it does not average per-scene IoUs. An empty union scores zero when known cells exist; a task with no known cells has no score (`None`). All vehicle-grid cells are valid; lane scoring instead uses its validity mask. Online V3 rewards supply one current TRAIN case; development references aggregate their cohort. The probability threshold `0.4` is not an IoU acceptance criterion.
+The [native evaluator](../../av_rig_design/evaluation/metrics.py) pools foreground TP, FP and FN across the supplied cases and computes `TP / (TP + FP + FN)`; it does not average per-scene IoUs. An empty union scores zero when known cells exist; a task with no known cells has no score (`None`). All vehicle-grid cells are valid; lane scoring instead uses its validity mask. Online V3 rewards supply one current TRAIN case; development references aggregate their cohort. The probability threshold `0.4` is not an IoU acceptance criterion.
 
-The [FIFO trainer](av_rig_design/perception/training.py) uses sigmoid focal loss with `alpha=-1` (alpha weighting disabled), `gamma=2`, and mean reduction over each observation's BEV cells. Each retained observation contributes exactly `1 / FIFO_length` to each of two optimizer steps. It accumulates these gradients through separate actual-view forwards, not a padded joint PM batch. Scheduler stepping occurs once per optimizer step.
+The [FIFO trainer](../../av_rig_design/perception/training.py) uses sigmoid focal loss with `alpha=-1` (alpha weighting disabled), `gamma=2`, and mean reduction over each observation's BEV cells. Each retained observation contributes exactly `1 / FIFO_length` to each of two optimizer steps. It accumulates these gradients through separate actual-view forwards, not a padded joint PM batch. Scheduler stepping occurs once per optimizer step.
 
 ### 5.3 PPO configuration and accounting
 
@@ -348,14 +348,14 @@ The live B loader constructs `VehicleOnlyPerception` without lane/signal heads. 
 | BEV coordinate convention | Original source convention | Corrected donor-compatible EC518 convention |
 | What comparison is defensible? | Published DISeR method and reported published metrics | DISeR-*style* fresh-scene implementation, not a bit-exact DISeR reproduction |
 
-The [policy feature loader](av_rig_design/camera_design/policy_features.py) loads the donor encoder strictly; [policy construction](av_rig_design/pipeline/experiment.py) sets `ortho_init=False`. This does not pretrain every PPO layer or share trainable tensors between CD and PM.
+The [policy feature loader](../../av_rig_design/camera_design/policy_features.py) loads the donor encoder strictly; [policy construction](../../av_rig_design/pipeline/experiment.py) sets `ortho_init=False`. This does not pretrain every PPO layer or share trainable tensors between CD and PM.
 
 | Lineage | Training / split identity | Selected checkpoint and use | Evidence |
 |---|---|---|---|
-| V1 Stage 1 scratch10k | Job 8989623; vehicle-only, six-camera `multitask_10k_v1`; 10,000 TRAIN and 100 native validation scenes; backbone pretraining disabled | Epoch 28 / step 17,500 (filename epoch 27); SHA `6882e53c…`; V3 PM and policy encoder initializer | [Settings and selected checkpoint](outputs/mucar_v1/02-stage1-10k/README.md) |
-| V1 Stage 2 | Job 9035149 starts from selected V1 Stage 1; same six-camera 10k data; vehicle/lane/signal loss weights 1 / 0.01 / 0.001 | Step 25,000 provides the starting checkpoint for signal-only fine-tuning; native validation has zero eligible signals | [Stage 2 settings and outcomes](outputs/mucar_v1/03-stage2/README.md) |
-| Signal-only fine-tuning | Job 9062482 fits only the signal head; auxiliary 1,147-case development pool excludes 10k training IDs/seeds but is not proven intersection-disjoint | Selected `best_signal.ckpt` initializes the original teammate PPO PM; distinct from V3's Stage 1 donor | [Checkpoint lineage](outputs/mucar_v1/04-signal-finetune/checkpoint_lineage.json) and [pool definition](outputs/mucar_v1/04-signal-finetune/README.md) |
-| V2 Stage 1 | Job 9120376; vehicle/lane training, nuScenes initialization; same named 10k TRAIN / 100 VAL dataset with hashes recorded | Completed `last.ckpt`, SHA `f7537b00…`; separate comparison model, not V3 initializer or proof of signal training | [Configuration](outputs/mucar_v2/scc-job-9120376/training-config.yaml) and [manifest/checkpoint identities](outputs/mucar_v2/scc-job-9120376/provenance.json) |
+| V1 Stage 1 scratch10k | Job 8989623; vehicle-only, six-camera `multitask_10k_v1`; 10,000 TRAIN and 100 native validation scenes; backbone pretraining disabled | Epoch 28 / step 17,500 (filename epoch 27); SHA `6882e53c…`; V3 PM and policy encoder initializer | [Settings and selected checkpoint](../../outputs/mucar_v1/02-stage1-10k/README.md) |
+| V1 Stage 2 | Job 9035149 starts from selected V1 Stage 1; same six-camera 10k data; vehicle/lane/signal loss weights 1 / 0.01 / 0.001 | Step 25,000 provides the starting checkpoint for signal-only fine-tuning; native validation has zero eligible signals | [Stage 2 settings and outcomes](../../outputs/mucar_v1/03-stage2/README.md) |
+| Signal-only fine-tuning | Job 9062482 fits only the signal head; auxiliary 1,147-case development pool excludes 10k training IDs/seeds but is not proven intersection-disjoint | Selected `best_signal.ckpt` initializes the original teammate PPO PM; distinct from V3's Stage 1 donor | [Checkpoint lineage](../../outputs/mucar_v1/04-signal-finetune/checkpoint_lineage.json) and [pool definition](../../outputs/mucar_v1/04-signal-finetune/README.md) |
+| V2 Stage 1 | Job 9120376; vehicle/lane training, nuScenes initialization; same named 10k TRAIN / 100 VAL dataset with hashes recorded | Completed `last.ckpt`, SHA `f7537b00…`; separate comparison model, not V3 initializer or proof of signal training | [Configuration](../../outputs/mucar_v2/scc-job-9120376/training-config.yaml) and [manifest/checkpoint identities](../../outputs/mucar_v2/scc-job-9120376/provenance.json) |
 
 These historical native-validation splits are not interchangeable with V3's Town05 development bank or untouched TEST. Full hashes and original settings remain in the linked receipts; §12 pins the required V3 donor.
 
@@ -401,9 +401,9 @@ There are **55 BatchNorm layers** in the PM: 32 in EfficientNet and 23 elsewhere
 | Motion | Ego/NPC Autopilot enabled | **Do not claim sustained moving traffic**; no saved NPC planar speed >0.1 m/s; vertical settling reaches about 0.49 m/s |
 | Cleanup | Restore borrowed world settings/weather, destroy owned task actors and return owned TM to asynchronous mode; `close()` does not destroy the process-global TM | Passed bounded runs; verify TM listener release after client process exit; SIGKILL/native crash cannot guarantee cleanup |
 
-[Scene generation](av_rig_design/simulation/scene.py) uses generated 1 m road waypoints. NPC candidates are ordered by distance from the ego, with candidates within 2 m deprioritized; each receives a 5% acceptance draw. Accepted candidates attempt a randomly chosen vehicle blueprint until 15 successful spawns are reached or candidates are exhausted. Thus positions are road-constrained and distance-biased, not uniformly random across the map. Requested and actual populations are recorded separately.
+[Scene generation](../../av_rig_design/simulation/scene.py) uses generated 1 m road waypoints. NPC candidates are ordered by distance from the ego, with candidates within 2 m deprioritized; each receives a 5% acceptance draw. Accepted candidates attempt a randomly chosen vehicle blueprint until 15 successful spawns are reached or candidates are exhausted. Thus positions are road-constrained and distance-biased, not uniformly random across the map. Requested and actual populations are recorded separately.
 
-The current categorical weather weights are normalized by [the CARLA client](av_rig_design/simulation/carla.py): ClearNoon, ClearSunset and the custom night preset each receive 20%; each of the other twelve presets receives 1/30 (about 3.33%). Per-scene recorded weather remains the acquisition evidence. Verified settings use zero warmup and one 0.05 s synchronized capture tick. Maximum recorded NPC planar speed was about 0.0392 m/s in PPO18 and 0.0307 m/s in PPO36; these snapshots do not validate sustained traffic motion.
+The current categorical weather weights are normalized by [the CARLA client](../../av_rig_design/simulation/carla.py): ClearNoon, ClearSunset and the custom night preset each receive 20%; each of the other twelve presets receives 1/30 (about 3.33%). Per-scene recorded weather remains the acquisition evidence. Verified settings use zero warmup and one 0.05 s synchronized capture tick. Maximum recorded NPC planar speed was about 0.0392 m/s in PPO18 and 0.0307 m/s in PPO36; these snapshots do not validate sustained traffic motion.
 
 The `outputs/archive/runs/diagnostics/20261120_185148_diser-stage1-contract-audit/upstream/geometry-fixture.json` places an ego-relative CARLA box at 10 m forward / 4 m right: released raster centroid `(120,92)`, EC518 and CVT-view centroid `(80,108)`. This establishes the specific sign/convention difference and EC518 alignment, not that every alternative coordinate convention is intrinsically invalid.
 
@@ -505,7 +505,7 @@ This ordering and the cleanup-success logic are **CPU regression-verified after*
 5. Run `--verify-restore` offline; only then execute the bounded continuation. Its cumulative stop must be greater than the checkpoint timestep and at most 5,004. The original final stop can be retained only if it is still ahead of that checkpoint; this is not an evaluation-only retry at the same stopping point.
 6. Do not cross-resume CPU checkpoints as SCC CUDA experiments or normal-BN checkpoints as frozen-BN experiments.
 
-The canonical CLI family is `python -B -m av_rig_design.pipeline.experiment`; use the verified argument forms in [av_rig_design/pipeline/README.md](av_rig_design/pipeline/README.md), not invented short forms from this document.
+The canonical CLI family is `python -B -m av_rig_design.pipeline.experiment`; use the verified argument forms in [av_rig_design/pipeline/README.md](../../av_rig_design/pipeline/README.md), not invented short forms from this document.
 
 ---
 
@@ -642,37 +642,37 @@ A proposed 36-scene collection/matched comparison **captured no scenes and ran n
 
 | File | Role | Must preserve/check |
 |---|---|---|
-| [av_rig_design/pipeline/experiment.py](av_rig_design/pipeline/experiment.py) | Canonical CLI, experiment dispatch, resume/admission, provenance | No contradictory protocol selection; source fingerprints and settings |
-| [av_rig_design/pipeline/fresh_experiment.py](av_rig_design/pipeline/fresh_experiment.py) | Fresh-scene run orchestration, development eval, checkpoints, cleanup | Complete-rollout checkpoint before DEV; success after required cleanup; failure receipts |
-| [av_rig_design/pipeline/environment.py](av_rig_design/pipeline/environment.py) | Gate, cumulative rigs, PPO transition, fresh-scene reward/PM interface | Correct previous/next observation and reset |
-| [av_rig_design/simulation/fresh.py](av_rig_design/simulation/fresh.py) | Fresh TRAIN provider and RNG/capture identity | Nonempty capture, private TM cache, scene seeds, retries, cleanup |
-| [av_rig_design/simulation/carla.py](av_rig_design/simulation/carla.py) | CARLA client, sensors, actor acquisition and spawn helpers | Historical defaults, ego/NPC clearances, bounded retry, no silent source changes |
-| [av_rig_design/simulation/scene.py](av_rig_design/simulation/scene.py) | World/TM setup, original-state capture, and map/cache initialization | Task-private TM cache, proper world ownership |
-| [av_rig_design/simulation/contracts.py](av_rig_design/simulation/contracts.py) | Capture/configuration and geometry contracts | K/E, frame identity, label convention |
-| [av_rig_design/perception/training.py](av_rig_design/perception/training.py) | FIFO PM trainer, BN mode and optimizer steps | Correct full-buffer gradients, eval/scoring isolation |
-| [av_rig_design/camera_design/ppo.py](av_rig_design/camera_design/ppo.py) | Paired policy/PM state and restore logic | Complete checkpoint serialization, verified hashes, compatibility checks |
-| [av_rig_design/camera_design/space.py](av_rig_design/camera_design/space.py) | Camera search-space bounds | Match approved action geometry |
-| [av_rig_design/camera_design/policy_features.py](av_rig_design/camera_design/policy_features.py) | Policy observation encoding | Preserve pretrained feature initialization |
-| [av_rig_design/pipeline/vehicle_baseline.py](av_rig_design/pipeline/vehicle_baseline.py) | Historical live-scene reference | Useful precedent, **not** independent active V3 runner |
-| [av_rig_design/simulation/provider.py](av_rig_design/simulation/provider.py) | Historical finite-bank capture/replay | Keep source-pinned historical behavior |
-| [av_rig_design/data_collection/diser_capture.py](av_rig_design/data_collection/diser_capture.py) | Historical collector and correct-map TM-cache precedent | Do not accidentally invalidate pinned historical data protocol |
-| [scripts/scc_mucar_v3.sh](scripts/scc_mucar_v3.sh) | SCC deployment/ports/asset checks and bounded execution | Separate CUDA18→36 qualification before long run |
+| [av_rig_design/pipeline/experiment.py](../../av_rig_design/pipeline/experiment.py) | Canonical CLI, experiment dispatch, resume/admission, provenance | No contradictory protocol selection; source fingerprints and settings |
+| [av_rig_design/pipeline/fresh_experiment.py](../../av_rig_design/pipeline/fresh_experiment.py) | Fresh-scene run orchestration, development eval, checkpoints, cleanup | Complete-rollout checkpoint before DEV; success after required cleanup; failure receipts |
+| [av_rig_design/pipeline/environment.py](../../av_rig_design/pipeline/environment.py) | Gate, cumulative rigs, PPO transition, fresh-scene reward/PM interface | Correct previous/next observation and reset |
+| [av_rig_design/simulation/fresh.py](../../av_rig_design/simulation/fresh.py) | Fresh TRAIN provider and RNG/capture identity | Nonempty capture, private TM cache, scene seeds, retries, cleanup |
+| [av_rig_design/simulation/carla.py](../../av_rig_design/simulation/carla.py) | CARLA client, sensors, actor acquisition and spawn helpers | Historical defaults, ego/NPC clearances, bounded retry, no silent source changes |
+| [av_rig_design/simulation/scene.py](../../av_rig_design/simulation/scene.py) | World/TM setup, original-state capture, and map/cache initialization | Task-private TM cache, proper world ownership |
+| [av_rig_design/simulation/contracts.py](../../av_rig_design/simulation/contracts.py) | Capture/configuration and geometry contracts | K/E, frame identity, label convention |
+| [av_rig_design/perception/training.py](../../av_rig_design/perception/training.py) | FIFO PM trainer, BN mode and optimizer steps | Correct full-buffer gradients, eval/scoring isolation |
+| [av_rig_design/camera_design/ppo.py](../../av_rig_design/camera_design/ppo.py) | Paired policy/PM state and restore logic | Complete checkpoint serialization, verified hashes, compatibility checks |
+| [av_rig_design/camera_design/space.py](../../av_rig_design/camera_design/space.py) | Camera search-space bounds | Match approved action geometry |
+| [av_rig_design/camera_design/policy_features.py](../../av_rig_design/camera_design/policy_features.py) | Policy observation encoding | Preserve pretrained feature initialization |
+| [av_rig_design/pipeline/vehicle_baseline.py](../../av_rig_design/pipeline/vehicle_baseline.py) | Historical live-scene reference | Useful precedent, **not** independent active V3 runner |
+| [av_rig_design/simulation/provider.py](../../av_rig_design/simulation/provider.py) | Historical finite-bank capture/replay | Keep source-pinned historical behavior |
+| [av_rig_design/data_collection/diser_capture.py](../../av_rig_design/data_collection/diser_capture.py) | Historical collector and correct-map TM-cache precedent | Do not accidentally invalidate pinned historical data protocol |
+| [scripts/scc_mucar_v3.sh](../../scripts/scc_mucar_v3.sh) | SCC deployment/ports/asset checks and bounded execution | Separate CUDA18→36 qualification before long run |
 
 ### 11.2 Configuration and tests
 
 | Path | Purpose | Status |
 |---|---|---|
-| [av_rig_design/configs/mucar_v3_vehicle.yaml](av_rig_design/configs/mucar_v3_vehicle.yaml) | Executable vehicle-only fresh-scene profile | Implemented |
-| [av_rig_design/configs/mucar_v3_c_unvalidated.yaml](av_rig_design/configs/mucar_v3_c_unvalidated.yaml) | Planned multi-task PM with vehicle-only reward | Admission deliberately blocked |
-| [av_rig_design/configs/mucar_v3_d_unvalidated.yaml](av_rig_design/configs/mucar_v3_d_unvalidated.yaml) | Planned multi-task PM with vehicle+lane reward | Admission deliberately blocked |
-| [tests/simulation/test_fresh.py](tests/simulation/test_fresh.py) | Fresh provider, cache, spawn, RNG and capture contracts | CPU tests |
-| [tests/pipeline/test_fresh_environment.py](tests/pipeline/test_fresh_environment.py) | Action/observation/reward/FIFO invariants | CPU tests |
-| [tests/pipeline/test_fresh_experiment.py](tests/pipeline/test_fresh_experiment.py) | Run/recovery/cleanup/checkpoint ordering and failure injection | CPU tests |
-| [av_rig_design/pipeline/README.md](av_rig_design/pipeline/README.md) | Canonical detailed usage, manual recovery and SCC handoff | **Source of actual executable commands** |
-| [README.md](README.md) | Short project setup and primary workflow | Keep command-focused |
-| [outputs/README.md](outputs/README.md) | Compact historical experiment index | Do not mirror full raw archive |
+| [av_rig_design/configs/mucar_v3_vehicle.yaml](../../av_rig_design/configs/mucar_v3_vehicle.yaml) | Executable vehicle-only fresh-scene profile | Implemented |
+| [av_rig_design/configs/mucar_v3_c_unvalidated.yaml](../../av_rig_design/configs/mucar_v3_c_unvalidated.yaml) | Planned multi-task PM with vehicle-only reward | Admission deliberately blocked |
+| [av_rig_design/configs/mucar_v3_d_unvalidated.yaml](../../av_rig_design/configs/mucar_v3_d_unvalidated.yaml) | Planned multi-task PM with vehicle+lane reward | Admission deliberately blocked |
+| [tests/simulation/test_fresh.py](../../tests/simulation/test_fresh.py) | Fresh provider, cache, spawn, RNG and capture contracts | CPU tests |
+| [tests/pipeline/test_fresh_environment.py](../../tests/pipeline/test_fresh_environment.py) | Action/observation/reward/FIFO invariants | CPU tests |
+| [tests/pipeline/test_fresh_experiment.py](../../tests/pipeline/test_fresh_experiment.py) | Run/recovery/cleanup/checkpoint ordering and failure injection | CPU tests |
+| [av_rig_design/pipeline/README.md](../../av_rig_design/pipeline/README.md) | Canonical detailed usage, manual recovery and SCC handoff | **Source of actual executable commands** |
+| [README.md](../../README.md) | Short project setup and primary workflow | Keep command-focused |
+| [outputs/README.md](../../outputs/README.md) | Compact historical experiment index | Do not mirror full raw archive |
 
-**Compatibility-sensitive files to retain:** [av_rig_design/models.py](av_rig_design/models.py), [av_rig_design/multitask_perception.py](av_rig_design/multitask_perception.py), [av_rig_design/main.py](av_rig_design/main.py), vendored CVT package metadata, historical `SOURCE_SHA256SUMS`, and old path aliases supporting historical source/class resolution. Do not remove them merely because V3 does not call them directly.
+**Compatibility-sensitive files to retain:** [av_rig_design/models.py](../../av_rig_design/models.py), [av_rig_design/multitask_perception.py](../../av_rig_design/multitask_perception.py), [av_rig_design/main.py](../../av_rig_design/main.py), vendored CVT package metadata, historical `archive/vehicle_bank/SOURCE_SHA256SUMS`, and old path aliases supporting historical source/class resolution. Do not remove them merely because V3 does not call them directly.
 
 ---
 
@@ -704,7 +704,7 @@ A proposed 36-scene collection/matched comparison **captured no scenes and ran n
 | EfficientNet cache | `6ed6700e361e3878dc53f285f3df4abf9f39f6da23545cac065b7dc9467a8959` | Offline pretrained backbone constructor |
 | Vulkan selector | `39a3428f69b8fed811fae397129fb655fc117ee896c38cc97604390ef79ac6ca` | Correct GPU rendering selection |
 | CARLA binary/maps | 0.9.15 with Town03_Opt, Town05_Opt, correct native libraries and rendering | Simulator runtime |
-| Original `SOURCE_SHA256SUMS` | Historical SCC job 9143720 manifest, **not** a V3 checksum manifest | Do not overwrite or repin |
+| Original `archive/vehicle_bank/SOURCE_SHA256SUMS` | Historical SCC job 9143720 manifest, **not** a V3 checksum manifest | Do not overwrite or repin |
 
 A cloned repository may document paths where local artifacts once lived. That does not mean those files exist in the new environment. Resolve actual SCC paths, verify hashes, and create **new** absolute-path settings for the selected node. Do not commit checkpoints, full datasets, raw captures, teammate archives, or private filesystem material.
 
@@ -723,11 +723,11 @@ A cloned repository may document paths where local artifacts once lived. That do
 
 ## 13. Handoff rules and acceptance checklist
 
-### 13.1 What a teammate's Codex should do first
+### 13.1 Historical deployment checklist
 
 | Step | Required action | Acceptance criterion |
 |---|---|---|
-| 1 | Read [README.md](README.md), [av_rig_design/pipeline/README.md](av_rig_design/pipeline/README.md), and this reference | Understand which protocol/version is being run |
+| 1 | Read [README.md](../../README.md), [av_rig_design/pipeline/README.md](../../av_rig_design/pipeline/README.md), and this reference | Understand which protocol/version is being run |
 | 2 | Verify current branch, commit, source manifest, and clean Git status | No hidden local-only source modifications |
 | 3 | Confirm installed CARLA/Python/CUDA versions and GPU rendering | Actual nonblank RGB capture works |
 | 4 | Verify donor, development package, cache and Vulkan hashes | All external assets match pinned identities |
@@ -786,8 +786,8 @@ A cloned repository may document paths where local artifacts once lived. That do
 
 | ID | Evidence path relative to repository | Availability | Supports |
 |---|---|---|---|
-| **[M1]** | [outputs/mucar_v1/05-ppo/README.md](outputs/mucar_v1/05-ppo/README.md) and [outputs/ppo_diagnostics/README.md](outputs/ppo_diagnostics/README.md) | Tracked repository files | Original PPO memorization and experiment lineage |
-| **[M2]** | [outputs/vehicle_bank/scc-job-9143720/README.md](outputs/vehicle_bank/scc-job-9143720/README.md) | Tracked repository files | Completed 60-layout baseline and fixed-rig development scores |
+| **[M1]** | [outputs/mucar_v1/05-ppo/README.md](../../outputs/mucar_v1/05-ppo/README.md) and [outputs/ppo_diagnostics/README.md](../../outputs/ppo_diagnostics/README.md) | Tracked repository files | Original PPO memorization and experiment lineage |
+| **[M2]** | [outputs/vehicle_bank/scc-job-9143720/README.md](../../outputs/vehicle_bank/scc-job-9143720/README.md) | Tracked repository files | Completed 60-layout baseline and fixed-rig development scores |
 | **[M3]** | `outputs/archive/runs/camera_design/mucar_v3_two_capture.57rqigfb/` | Ignored local archive; provision separately | Successful same-rig, different-scene RGB/BEV checks |
 | **[M4]** | `outputs/archive/runs/camera_design/mucar_v3_ppo18_retry.jww7zp26/` | Ignored local archive; provision separately | V3 normal-BN PPO18 and decision-18 checkpoint |
 | **[M5]** | `outputs/archive/runs/camera_design/mucar_v3_ppo36_recovery.cMt2V9Qb/` | Ignored local archive; provision separately | Live decision-18 to decision-36 recovery |
@@ -797,7 +797,7 @@ A cloned repository may document paths where local artifacts once lived. That do
 | **[M9]** | `outputs/archive/runs/diagnostics/v3-spawn-admission.ern96q5b/` | Ignored local archive; provision separately | Live spawn-retry/scene-diversity diagnostic (12 allowed attempts in this diagnostic) |
 | **[M10]** | `outputs/archive/provenance/20261212-output-migration/` | Ignored local archive; provision separately | Verified historical outputs migration and hashes |
 | **[M11]** | `outputs/archive/runs/diagnostics/v3-carla-renderthread-20261213-1218/` | Ignored local archive; provision separately | Host OOM and sequential CARLA readiness evidence |
-| **[M12]** | [av_rig_design/pipeline/README.md](av_rig_design/pipeline/README.md) and [scripts/scc_mucar_v3.sh](scripts/scc_mucar_v3.sh) | Tracked repository files | Up-to-date canonical commands and SCC packaging contract |
+| **[M12]** | [av_rig_design/pipeline/README.md](../../av_rig_design/pipeline/README.md) and [scripts/scc_mucar_v3.sh](../../scripts/scc_mucar_v3.sh) | Tracked repository files | Up-to-date canonical commands and SCC packaging contract |
 
 **Portability warning:** M1, M2 and M12 are tracked source/compact-result references. M3–M11 are ignored local archive content. They are pointers for users who have the original research data, **not links guaranteed to resolve after a Git clone**. If the teammate needs evidence, share a reviewed compact result summary or a verified asset bundle separately.
 

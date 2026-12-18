@@ -1,5 +1,4 @@
 """CPU acquisition and replay fixtures for the distinct broad-road PPO protocol."""
-from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest

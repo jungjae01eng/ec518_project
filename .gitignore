@@ -2,6 +2,16 @@
 .venv/
 .tools/
 .cache/
+!/assets/
+# Only the reviewed illustrations and checkpoint metadata belong in Git.
+/assets/*
+!/assets/figures/
+/assets/figures/*
+!/assets/figures/system.png
+!/assets/figures/perception.png
+!/assets/checkpoints/
+/assets/checkpoints/*
+!/assets/checkpoints/cvt_nuscenes_vehicles_50k.json
 assets/carla/
 assets/checkpoints/*.ckpt
 assets/checkpoints/*.pth
@@ -21,6 +31,12 @@ outputs/
 !/outputs/ppo_diagnostics/**/
 !/outputs/vehicle_bank/
 !/outputs/vehicle_bank/**/
+!/outputs/mucar_v3/
+!/outputs/mucar_v3/README.md
+!/outputs/mucar_v3/stage1_validation.csv
+!/outputs/mucar_v3/ppo_decisions.csv
+!/outputs/mucar_v3/dev_references.csv
+!/outputs/mucar_v3/endpoint_hashes.csv
 !/outputs/INDEX.md
 !/outputs/README.md
 !/outputs/early_baselines/01-paused-vehicle-run/pause.json
@@ -151,8 +167,30 @@ COLLECTION_HANDOFF.md
 /datasets/*
 !/datasets/README.md
 
+# Keep local research notes private unless deliberately included.
+docs/*
 # Dataset cards are source documentation, not payloads.
 !docs/datasets/
 !docs/datasets/*.md
 
-docs/*
+# Local credentials, model weights and build products.
+.env
+.env.*
+*.pem
+*.key
+*.ckpt
+*.pth
+*.pt
+*.log
+*.aux
+*.blg
+*.bbl
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+
+# Local paper manuscript and analysis materials.
+/paper_support/
+/final.tex
+/final.pdf
+/final.out

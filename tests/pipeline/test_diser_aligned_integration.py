@@ -21,7 +21,7 @@ from av_rig_design.evaluation.metrics import evaluate_cases
 from tests.fixtures.paths import SOURCE
 from tests.fixtures.checkpoints import CheckpointFeatures
 from tests.pipeline.test_vehicle_lane_environment import TwoTaskPM, TwoTaskFreshFixture
-from tests.pipeline.test_vehicle_lane_end_to_end import VehicleLaneEndToEndTest
+from tests.pipeline import test_vehicle_lane_end_to_end
 
 
 class NativeFixture(TwoTaskFreshFixture):
@@ -196,7 +196,7 @@ class DiserAlignedIntegrationTest(unittest.TestCase):
             evaluate_cases(pm,[old_case],supervision='vehicle_lane')
 
     def test_native_protocol_recovery_matches_uninterrupted_fixture(self):
-        helper = VehicleLaneEndToEndTest()
+        helper = test_vehicle_lane_end_to_end.VehicleLaneEndToEndTest()
         helper.config = self.config
         def components():
             return TwoTaskPM(),NativeFixture(),dict(features_extractor_class=CheckpointFeatures,net_arch=[8])

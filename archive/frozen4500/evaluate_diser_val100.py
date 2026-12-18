@@ -13,7 +13,7 @@ from cross_view_transformer.data.carla_dataset import CarlaManifestDataset
 from cross_view_transformer.model.native_checkpoint import validate_native_checkpoint
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 RUN = REPO / 'outputs/archive/runs/frozen4500'
 TRAIN = REPO / 'datasets/20261121_multitask_pretrain_25k_v2'
 if not (TRAIN / 'train/manifest.json').is_file():
@@ -66,7 +66,7 @@ def save_figure(path, row, images, truth, probabilities):
 def load_validation():
     """Require the same acquisition protocol with only a different VAL target."""
     if not (VAL / 'val/manifest.json').is_file():
-        raise SystemExit(f'VAL is missing at {VAL}. Run scripts/collect_diser_val100.sh first.')
+        raise SystemExit(f'VAL is missing at {VAL}. Run archive/frozen4500/collect_diser_val100.sh first.')
     spec = native.read_json(VAL / 'protocol.json')
     train_spec = native.read_json(TRAIN / 'protocol.json')
     train_spec['plan']['splits']['val']['trials'] = PANEL_SIZE

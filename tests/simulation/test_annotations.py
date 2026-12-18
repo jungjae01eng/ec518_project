@@ -1,6 +1,5 @@
 """Canonical artifacts use repeated raw evidence, never a failed candidate cache."""
 
-from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path

@@ -1,6 +1,5 @@
 """Disposable CPU checks for the vehicle-bank baseline and native PPO handoff."""
 
-from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile

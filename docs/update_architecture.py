@@ -1,52 +1,46 @@
-"""Check README diagrams against one source, or update only their marked blocks."""
+"""Verify the final architecture figures and links to the earlier three-task diagram."""
 
 import argparse
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parent.parent
-BEGIN = '<!-- BEGIN EC518 ARCHITECTURE -->'
-END = '<!-- END EC518 ARCHITECTURE -->'
-TARGETS = {
-    'README.md': (),
-    'av_rig_design/perception/README.md': ('STAGES', 'PM', 'FIT'),
-    'av_rig_design/camera_design/README.md': ('CD', 'PPO'),
-    'av_rig_design/simulation/README.md': ('SIM',),
-    'av_rig_design/data_collection/README.md': ('DATA',),
-    'av_rig_design/pipeline/README.md': ('LOOP',),
-    'av_rig_design/evaluation/README.md': ('SCORE', 'EVAL'),
-}
+COMPONENTS = ('perception', 'camera_design', 'simulation', 'data_collection', 'pipeline', 'evaluation')
+
+
+def links_to(guide, asset, *, image=False):
+    """Resolve relative Markdown links from the guide that contains them."""
+    pattern = r'!\[[^\]]*\]' if image else r'(?<!!)\[[^\]]*\]'
+    links = re.findall(pattern + r'\(([^)\s#]+)(?:#[^)]*)?\)', guide.read_text())
+    return any((guide.parent / link).resolve() == asset for link in links)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--check', action='store_true', help='Check without writing (default)')
-    mode.add_argument('--write', action='store_true', help='Synchronize all seven marked blocks')
-    args = parser.parse_args()
-    diagram = (ROOT / 'docs/architecture.mmd').read_text().strip()
-    updates = []
-    for relative, highlighted in TARGETS.items():
-        path = ROOT / relative
-        text = path.read_text()
-        if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(END) < text.index(BEGIN):
-            parser.error('Require exactly one ordered architecture marker pair in ' + relative)
-        start = text.index(BEGIN) + len(BEGIN)
-        end = text.index(END)
-        focus = '\n    class ' + ','.join(highlighted) + ' focus' if highlighted else ''
-        block = '\n```mermaid\n' + diagram + focus + '\n```\n'
-        updated = text[:start] + block + text[end:]
-        if updated != text:
-            updates.append((path, updated))
-    # Validate every target before changing any document.
-    if args.write:
-        for path, text in updates:
-            path.write_text(text)
-        print('Updated', len(updates), 'architecture blocks')
-        return 0
-    for path, _ in updates:
-        print('Outdated architecture block:', path.relative_to(ROOT))
-    return int(bool(updates))
+    parser.add_argument('--check', action='store_true', help='Check documentation without writing (default)')
+    parser.parse_args()
+    errors = []
+
+    # The current two-task figures are shared with the research report.
+    for name in ('system.png', 'perception.png'):
+        figure = ROOT / 'assets/figures' / name
+        if not figure.is_file() or not figure.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+            errors.append(f'Missing or invalid PNG: {figure.relative_to(ROOT)}')
+        if not links_to(ROOT / 'README.md', figure, image=True):
+            errors.append(f'README.md must embed {figure.relative_to(ROOT)}')
+
+    # Component guides link to one copy of the original three-task workflow.
+    diagram = ROOT / 'docs/architecture.mmd'
+    if not diagram.is_file() or 'flowchart' not in diagram.read_text():
+        errors.append('Missing Mermaid flowchart in docs/architecture.mmd')
+    for component in COMPONENTS:
+        guide = ROOT / 'av_rig_design' / component / 'README.md'
+        if not links_to(guide, diagram):
+            errors.append(f'{guide.relative_to(ROOT)} must link to docs/architecture.mmd')
+    for error in errors:
+        print(error)
+    return int(bool(errors))
 
 
 if __name__ == '__main__':

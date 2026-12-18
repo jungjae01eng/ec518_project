@@ -36,7 +36,7 @@ class ArchitectureLayoutTest(unittest.TestCase):
                 [sys.executable, '-B', '-c', guard + textwrap.dedent(code), *arguments],
                 cwd=directory, env=environment, text=True, capture_output=True, timeout=45)
 
-    def test_readme_architecture_blocks_match_the_shared_source(self):
+    def test_readme_architecture_figures_and_diagram_links(self):
         # Check documentation without depending on the caller's working directory.
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(

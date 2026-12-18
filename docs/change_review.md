@@ -1,4 +1,4 @@
-# Implementation change review
+# Historical implementation review
 
 Reviewed on 2026-11-17 against the imported DISeR commit `e04c8a0`, the relevant development commits, and the complete working tree at HEAD `d50365d`. The repository is a DISeR-based research extension with documented adaptations, not an exact reproduction of the published experiments.
 
@@ -22,7 +22,6 @@ Reviewed on 2026-11-17 against the imported DISeR commit `e04c8a0`, the relevant
 | Test organization | Flat tests and cross-TestCase fixture coupling | Keep meaningful coverage easy to locate | Six categories, plain fixtures and a small discovery bootstrap | Full discovery, category runs and preserved regression scenarios | Readability or organizational improvement |
 | Boolean panel sizes | Python accepts `True` as an integer | Reject a state that otherwise fails on the next capture | Positive actual integer panel counts required before restoration | Rejection leaves environment, provider, model, optimizer, scheduler, modes and RNG unchanged | Verified correctness fix |
 | Loader cleanup in this review | An initial `DictConfig` was immediately overwritten, beside obsolete commented mutations | Remove dead work and misleading examples | The same `to_object` then `DictConfig` reconstruction and strict weights load | Actual before/after public-CVT load, 435 equal state tensors and 270 equal ordered parameters | Readability or organizational improvement |
-| Diagram maintenance | Seven independent diagrams would drift | Keep the requested overview consistent | One Mermaid source and a small fixed-target marker updater | Check-only synchronization and source/edge review | Optional or potentially unnecessary, retained for this documentation requirement |
 
 ## Complexity intentionally retained
 
@@ -43,13 +42,9 @@ A duplicated nonempty-rig bounds check could later delegate to `validate_rig`, b
 
 Legacy mesh/export helpers and read-existing baseline modes are optional to the main research path, but remain intentional public utilities. There is no demonstrated need to delete them in this review. No major implementation change was found to lack a defensible purpose, though this does not establish useful learned models or final research results.
 
-## Documentation maintenance
+## Reading this review today
 
-Edit [architecture.mmd](architecture.mmd), then run `python docs/update_architecture.py --write`. Run `python docs/update_architecture.py --check` to verify all seven copies without writing.
-
-The dark-blue highlights change by folder. Nodes and edges come from the same source. Diagram consistency is checked mechanically, while its scientific meaning is reviewed against the implementation.
-
-See [verification.md](verification.md) for current runtime evidence, unresolved native failures and collection readiness.
+The [historical three-task design](architecture.mmd) uses separate design-validation and TRAIN captures. The [final two-task study](research/diser_vs_mucar_v3_ppo.md) scores fresh TRAIN scenes before adaptation. Run `python -B docs/update_architecture.py --check` to check the two current figures and links to the historical diagram. See [verification](verification.md) for the current scope and limitations.
 
 ## Retired module paths
 
