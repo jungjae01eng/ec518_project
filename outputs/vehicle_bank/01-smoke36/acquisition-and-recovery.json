@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-07",
+  "inputs_sha256": {
+    "084004": {
+      "manifest": "8f8b68fa610932616441111a18e4895d9b72690d6ba7b48a77a7a18dac85a6ce",
+      "baseline_receipt": "bd8333e59bf0f6e150b054e47e3dd888ddf0398007440fb29cac2a581f8a03c1",
+      "settings": "ced8418c75ecfe427e79d32e9ca28abfa03a0fd05400a79a7c01e00382b0e0d3"
+    },
+    "084145": {
+      "manifest": "1497a2c7d6b2bf73b5f266d1d2ec33a2e18fecb110f96bdcd671218611b16fc8",
+      "baseline_receipt": "296a24db427f2a9225bbab591ca59ed07f5ed2e4af5aa204812d38daa9921630",
+      "settings": "ffe67dcf376aced504e96e02637c9bd296f42c99cd7653bf38998713dfec6239"
+    }
+  },
+  "source_sha256": {
+    "camera_design/space.py": "27c78eefdb4668cd930d45e091a80726c33e2c9cd7e51cd4e6e88185c39e4e5b",
+    "data_collection/capture.py": "e270970991fb55bc5c7d5d6a796d65c37825d35c95d731f698084bfd5cbb17a3",
+    "data_collection/diser_annotations.py": "297bd5ef2d081ab9d316d0601eedd9f2ca33f90c91257f6abb48c16520dcedbd",
+    "data_collection/diser_capture.py": "9dbdff7e3c4148c6f00e00b8a388ac4a8648f482a5df501c12dd9441461b8fbb",
+    "data_collection/diser_rigs.py": "4030dfc46983161013845193d2d318f37c4a1f5d87cd07189ea6a2b14da67be1",
+    "simulation/carla.py": "cc6ccc093b328ed48489364f6c6c7668f965aaa834ae4c219b1dd600203086ff",
+    "simulation/contracts.py": "736f809cae88bd91c340fe0b28104033bb3cef10f206baea86ff68ccbb4ad85d",
+    "simulation/labels.py": "1b24bc91d93137eb62761f376451545a766c48b3de93b54cae3509e9ccbee0c9",
+    "simulation/provider.py": "c112acbf80758716d2aa57786f99bdbc7fdb9b73742354b034bc139f48dede67",
+    "simulation/scene.py": "68f992d3373176c149b05fd8f38d6aba13a060d0e31a9ec421d044e86b012235",
+    "simulation/vehicle_bank.py": "9018b52eede3b0f6653524163b43c6ed090363fd90e3b8a0572179a0071c89a5"
+  },
+  "initializers_sha256": {
+    "panels": "1497a2c7d6b2bf73b5f266d1d2ec33a2e18fecb110f96bdcd671218611b16fc8",
+    "canonical_annotations": null,
+    "perception_checkpoint": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676",
+    "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+  },
+  "runs": [
+    {
+      "name": "vehicle_bank_20261207_084004",
+      "status": "frozen baseline completed",
+      "ppo_execution": "No smoke18 run directory in the snapshot."
+    },
+    {
+      "name": "vehicle_bank_20261207_084145/smoke18",
+      "status": "completed",
+      "checkpoint": 18,
+      "summary_sha256": "4d7d0e1852f8a15a3fe317591e3999175a75c21c4d4cdb63103ab3bcef06a060"
+    },
+    {
+      "name": "vehicle_bank_20261207_084145/continue36",
+      "status": "incomplete",
+      "last_recorded_decision": 26,
+      "progress_rows": 8,
+      "committed_transition_rows": 0,
+      "resume_checkpoint": 18,
+      "checkpoint_at_step_36": false,
+      "progress_sha256": "a3d4613582601f170922bdf07cba1e3a7ff9b6394b96f4435434016284c710e6",
+      "marker_sha256": "110ed40a3c62f168efa3a096a906cc8aaa6c82780ab2e538ae7a64549ea41ae8",
+      "operator_observed_failure": "The world.get_settings RPC timed out on design-validation capture during decision 27. The underlying simulator failure was undetermined."
+    },
+    {
+      "name": "prior use of continue36-retry1",
+      "status": "incomplete; operator-recorded",
+      "last_reported_decision": 20,
+      "scope": "Earlier failed directory was removed before the successful retry; its original files are unavailable."
+    },
+    {
+      "name": "vehicle_bank_20261207_084145/continue36-retry1",
+      "status": "completed_bounded_run",
+      "resume_checkpoint": 18,
+      "checkpoint": 36,
+      "summary_sha256": "8b51a10557fa712a61fff6d934d9fdc2202b147e24677a59c7a3161fbd536600",
+      "checkpoint_receipt_sha256": "98ddda3f981e0786013d0011a45b6470cb11fcedb9497a3c95641a30cab7e348"
+    }
+  ]
+}

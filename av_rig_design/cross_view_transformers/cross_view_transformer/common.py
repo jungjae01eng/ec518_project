@@ -68,7 +68,9 @@ def setup_model_module(cfg: DictConfig) -> ModelModule:
     initializer = cfg.get('experiment', {}).get('vehicle_initialization_checkpoint')
     if initializer and not cfg.experiment.get('resume_checkpoint'):
         from av_rig_design.perception.cvt import initialize_nuscenes_vehicle
-        initialize_nuscenes_vehicle(backbone, initializer)
+        # The pinned donor contains vehicle CVT weights; the two-task wrapper adds its own lane head.
+        vehicle = backbone.cvt if cfg.model.get('_target_') == 'av_rig_design.perception.cvt.build_vehicle_lane_cvt' else backbone
+        initialize_nuscenes_vehicle(vehicle, initializer)
     # Research losses can already return (total, named terms); legacy loss dictionaries still compose normally.
     loss_func = instantiate(cfg.loss) if '_target_' in cfg.loss else MultipleLoss(instantiate(cfg.loss))
     metrics = MetricCollection({k: v for k, v in instantiate(cfg.metrics).items()})

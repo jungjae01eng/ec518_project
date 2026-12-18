@@ -517,7 +517,7 @@ class CarlaBEV2(CarlaBEV):
 class CarlaManifestDataset(torch.utils.data.Dataset):
     """Load one synchronized rig; optional task labels never become image inputs."""
 
-    def __init__(self, dataroot, load_multitask_targets=False):
+    def __init__(self, dataroot, load_multitask_targets=False, load_lane_targets=False):
         self.root = Path(dataroot)
         manifest_bytes = (self.root / 'manifest.json').read_bytes()
         manifest = json.loads(manifest_bytes)
@@ -541,11 +541,15 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
         sample_ids = [sample['sample_id'] for sample in self.samples]
         if not sample_ids or len(set(sample_ids)) != len(sample_ids):
             raise ValueError('CARLA manifest needs nonempty, unique sample IDs')
+        self.load_lane_targets = load_lane_targets or load_multitask_targets
         self.load_multitask_targets = load_multitask_targets
         self.view = get_view_matrix(h=200, w=200, h_meters=100, w_meters=100, offset=0.0)
 
     def _check_six_view_manifest(self, manifest, names):
         target = manifest.get('target_samples')
+        offset = manifest.get('sample_index_offset', 0)
+        if type(offset) is not int or offset < 0:
+            raise ValueError('Invalid fixed six-view sample index offset')
         self.config_sha256 = manifest.get('config_sha256')
         if (manifest.get('camera_names') != list(names) or self.split not in ('train', 'val', 'test')
                 or type(self.pilot) is not bool or type(target) is not int or target < len(self.samples)
@@ -553,7 +557,8 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
                 or not isinstance(self.config_sha256, str) or len(self.config_sha256) != 64
                 or any(c not in '0123456789abcdef' for c in self.config_sha256)):
             raise ValueError('Invalid fixed six-view split identity, camera order, or sample count')
-        for index, record in enumerate(self.samples):
+        for position, record in enumerate(self.samples):
+            index = offset + position
             digest = record.get('sha256')
             path = Path(record['path'])
             if (type(record.get('index')) is not int or record['index'] != index or record.get('split', self.split) != self.split
@@ -727,8 +732,9 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
             bev = saved['bev']
             if self.format_version == 3:
                 self._check_six_view_capture(saved, record, intrinsics, extrinsics)
-            if self.load_multitask_targets:
+            if self.load_lane_targets:
                 lane, valid = saved['lane_bev'], saved['lane_valid']
+            if self.load_multitask_targets:
                 signal_state, eligible = saved['signal_state'], saved['signal_eligible']
 
         # Reject a malformed view/calibration contract before constructing model tensors.
@@ -753,10 +759,13 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
             extrinsics=torch.from_numpy(extrinsics.astype(np.float32)),
             bev=torch.from_numpy(bev.astype(np.float32)),
             view=torch.from_numpy(self.view.copy()))
-        if self.load_multitask_targets:
+        if self.load_lane_targets:
             if (lane.shape != bev.shape or lane.dtype != np.uint8 or valid.shape != bev.shape or valid.dtype != bool
                     or not np.isin(lane, [0, 1]).all() or np.any(lane[~valid])):
                 raise ValueError('Invalid lane mask or unknown-cell mask')
+            sample.update(vehicle_bev=sample['bev'], lane_bev=torch.from_numpy(lane.astype(np.float32)),
+                          lane_valid=torch.from_numpy(valid))
+        if self.load_multitask_targets:
             if (signal_state.size != 1 or eligible.size != 1 or signal_state.dtype != np.int64
                     or eligible.dtype != bool):
                 raise ValueError('Signal state/eligibility must each contain one typed value')
@@ -764,8 +773,7 @@ class CarlaManifestDataset(torch.utils.data.Dataset):
             if not (state in (0, 1, 2) if is_eligible else state == -1):
                 raise ValueError('Signal state and eligibility disagree')
             # Scalar signal tensors collate to [batch], as required by cross entropy.
-            sample.update(vehicle_bev=sample['bev'], lane_bev=torch.from_numpy(lane.astype(np.float32)),
-                          lane_valid=torch.from_numpy(valid), signal_state=torch.tensor(state, dtype=torch.long),
+            sample.update(signal_state=torch.tensor(state, dtype=torch.long),
                           signal_eligible=torch.tensor(is_eligible, dtype=torch.bool))
         return sample
 
@@ -804,9 +812,10 @@ def worker_rnd_init(x):
 
 
 def compile_data(dataroot, data_aug_conf, grid_conf, parser_name, pitch_adjust=0, limit=None, noadjust=False, multi=False, random_angle=False,
-                 load_multitask_targets=False):
+                 load_multitask_targets=False, load_lane_targets=False):
     if (Path(dataroot) / 'manifest.json').is_file():
-        return CarlaManifestDataset(dataroot, load_multitask_targets=load_multitask_targets)
+        return CarlaManifestDataset(dataroot, load_multitask_targets=load_multitask_targets,
+                                    load_lane_targets=load_lane_targets)
     data = None
     if multi:
         datasets = []

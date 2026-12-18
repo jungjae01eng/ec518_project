@@ -22,7 +22,9 @@ from omegaconf import OmegaConf, open_dict
 from pytorch_lightning.strategies.ddp import DDPStrategy
 from pytorch_lightning.callbacks import LearningRateMonitor, ModelCheckpoint
 
-from cross_view_transformer.common import relocated_multitask_paths, setup_config, setup_data_module, setup_experiment
+from cross_view_transformer.common import (
+    _MULTITASK_MANIFESTS, relocated_multitask_paths, setup_config, setup_data_module, setup_experiment,
+)
 from cross_view_transformer.callbacks.visualization_callback import VisualizationCallback
 from cross_view_transformer.model.native_checkpoint import (
     read_legacy_optimizer_attestation, validate_native_checkpoint,
@@ -34,6 +36,7 @@ log = logging.getLogger(__name__)
 
 CONFIG_PATH = str(Path(__file__).resolve().parents[1] / 'config')
 CONFIG_NAME = 'config.yaml'
+VEHICLE_LANE_PROTOCOL = 'vehicle_lane_stage1_25k_v1'
 
 def force_cudnn_initialization():
     import torch
@@ -62,6 +65,9 @@ def _training_configuration(cfg):
     critical['trainer'] = {key: values['trainer'][key] for key in
         ('precision', 'gradient_clip_val', 'gradient_clip_algorithm', 'accumulate_grad_batches', 'sync_batchnorm')
         if key in values['trainer']}
+    if values['experiment'].get('protocol') == VEHICLE_LANE_PROTOCOL:
+        critical['protocol'] = VEHICLE_LANE_PROTOCOL
+        critical['trainer']['max_epochs'] = values['trainer']['max_epochs']
     return critical
 
 
@@ -88,7 +94,42 @@ def _source_identity(configuration):
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 digest.update(chunk)
         identity['initialization_checkpoint_sha256'] = digest.hexdigest()
+    if configuration.get('protocol') == VEHICLE_LANE_PROTOCOL:
+        # New two-task runs pin executable training/model code, without changing historical contracts.
+        cvt = PROJECT_ROOT / 'av_rig_design/cross_view_transformers'
+        files = [cvt / 'scripts/train.py']
+        files += [cvt / 'cross_view_transformer' / name for name in (
+            'common.py', 'data/carla_dataset.py', 'data/data_module.py', 'data/common.py',
+            'losses.py', 'metrics.py', 'model/model_module.py', 'model/native_checkpoint.py',
+            'model/cvt.py', 'model/encoder.py', 'model/decoder.py', 'model/backbones/efficientnet.py')]
+        files += [PROJECT_ROOT / 'av_rig_design/perception' / name for name in ('cvt.py', 'model.py', 'losses.py')]
+        identity['training_source_sha256'] = {
+            str(path.relative_to(PROJECT_ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in files}
     return identity
+
+
+def _validate_vehicle_lane_schedule(cfg, configuration, sources):
+    """Admit only the pinned TRAIN/VAL data and a one-device accumulated-update budget."""
+    data = configuration['data']
+    if (sources['manifests'] != {key: _MULTITASK_MANIFESTS[key] for key in ('train', 'val')}
+            or data.get('expected_task') != 'ec518_multitask'
+            or data.get('load_lane_targets') is not True or data.get('load_multitask_targets') is not False
+            or not data.get('require_complete') or data.get('expected_train_samples') != 25000
+            or data.get('expected_val_samples') != 1500):
+        raise ValueError('Vehicle/lane Stage 1 requires the pinned complete 25k TRAIN and 1.5k VAL manifests only')
+    accumulation = cfg.trainer.get('accumulate_grad_batches', 1)
+    epochs = cfg.trainer.max_epochs
+    if any(type(value) is not int or value < 1 for value in (accumulation, epochs)):
+        raise ValueError('Vehicle/lane Stage 1 requires positive integer accumulation and epochs')
+    loader = setup_data_module(cfg).get_split('train')
+    updates = ((len(loader) + accumulation - 1) // accumulation) * epochs
+    cpu = cfg.trainer.get('accelerator') == 'cpu' and not cfg.trainer.get('gpus', 0)
+    if (not (cpu or cfg.trainer.get('gpus') == 1) or cfg.trainer.get('num_nodes', 1) != 1
+            or cfg.trainer.get('devices', 1) != 1 or loader.batch_size != 1 or loader.drop_last
+            or cfg.trainer.get('limit_train_batches', 1.0) != 1.0
+            or configuration['scheduler']['total_steps'] != updates):
+        raise ValueError('Vehicle/lane schedule must cover every TRAIN batch with declared accumulation on one device')
 
 
 def prepare_training_resume(cfg):
@@ -112,6 +153,8 @@ def prepare_training_resume(cfg):
             or not isinstance(stop, Integral) or isinstance(stop, bool) or not 1 <= stop <= horizon):
         raise ValueError('Training max_steps must fit inside the declared OneCycle total_steps')
     contract = dict(version=1, configuration=configuration, sources=_source_identity(configuration))
+    if configuration.get('protocol') == VEHICLE_LANE_PROTOCOL:
+        _validate_vehicle_lane_schedule(cfg, configuration, contract['sources'])
     requested = cfg.experiment.get('resume_checkpoint')
     path = None
     if requested is not None:

@@ -1,0 +1,41 @@
+{
+  "sampling": {
+    "scope": "metadata only; no CARLA or GPU",
+    "first_seed": 42,
+    "last_seed": 2089,
+    "trials": 2048,
+    "mounts": 12288,
+    "unique_rigs": 2048,
+    "invalid_mounts": 0,
+    "bit_exact_reverse_order_replay": true,
+    "float64_le_mounts_sha256": "ec099e426c0f67e31d91fa48fe23ceb9bbcd008a51ca50ac295471aa30eaf0df",
+    "pinned_diser_commit": "a49fe9c0f42eb613f27eec0b91fe86dbf1b05655"
+  },
+  "capture": {
+    "pilot_manifest_sha256": "47cf3eb4cb937a7dbcf8884a55768240b49f711880760d10ec7e2aeeb3292df1",
+    "first_row_and_file_hash_preserved_after_restart": true,
+    "throughput_ratio": 4.546172624145855,
+    "strategies": {
+      "pilot": {
+        "trials": 16,
+        "records": 16,
+        "seconds_per_record": 18.090202000313184
+      },
+      "ten": {
+        "trials": 2,
+        "records": 20,
+        "seconds_per_record": 3.9792158142503467
+      },
+      "short": {
+        "trials": 2,
+        "records": 2,
+        "seconds_per_record": 8.063089661496633
+      },
+      "aux-off": {
+        "trials": 1,
+        "records": 1,
+        "seconds_per_record": 5.355010507002589
+      }
+    }
+  }
+}

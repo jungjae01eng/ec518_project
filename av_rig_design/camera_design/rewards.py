@@ -10,7 +10,9 @@ def _require_reward_targets(cases, objective, weights):
     required = {objective} if objective != 'joint' else {task for task, weight in weights.items() if weight}
     if 'signal' in required and not any(bool(_array(case['targets']['signal_eligible']).item()) for case in cases):
         raise ValueError('Evaluation panel has no eligible signal targets')
-    if 'lane' in required and not any(_array(case['targets']['lane_valid']).any() for case in cases):
+    native_unknown = bool(cases) and all(case.get('metadata', {}).get('fresh_scene_protocol') ==
+        'diser_aligned_vehicle_lane_v1' for case in cases)
+    if 'lane' in required and not native_unknown and not any(_array(case['targets']['lane_valid']).any() for case in cases):
         raise ValueError('Evaluation panel has no known lane targets')
 
 

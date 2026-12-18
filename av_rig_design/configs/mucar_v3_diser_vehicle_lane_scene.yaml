@@ -1,0 +1,14 @@
+# New acquisition identity; historical anchor profiles remain unchanged.
+protocol: diser_aligned_vehicle_lane_v1
+map_name: Town03_Opt
+development_map: Town05_Opt
+test_map: Town04_Opt
+seed: 2022
+host: 127.0.0.1
+port: 2070
+tm_port: 8070
+timeout: 120.0
+warmup_frames: 0
+spawn_clearance: 0.05
+ego_spawn_clearance: 0.10
+max_spawn_attempts: 8

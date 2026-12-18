@@ -1,0 +1,89 @@
+# Two-task fresh TRAIN protocol; requires qualified Stage 1 donor and lane development bank.
+version: 1
+experiment: VL
+canonical_annotations: null
+environment:
+  single_cam: false
+  episode_len: 6
+  objective: vehicle
+  updates_per_case: 1
+  cam_threshold: 0.5
+  reward_weights:
+    vehicle: 1.0
+    lane: 0.0
+    signal: 0.0
+  supervision: vehicle_lane
+  transition_protocol: mucar_v3_vehicle_lane_fresh_v1
+perception:
+  architecture: VehicleLanePerception
+  loss_coefficients:
+    vehicle: 1.0
+    lane: 1.0
+    signal: 0.0
+  common_checkpoint: null
+  stage1_source_manifest: av_rig_design/configs/mucar_stage1_vehicle_lane_25k_source.json
+  stage1_source_manifest_sha256: f5ad249744878df0e3979a3908210ea04c9b158bf21735e779461831dff285aa
+budget:
+  search_timesteps: 5004
+  final_adaptation_updates: null
+ppo:
+  n_steps: 18
+  batch_size: 6
+  n_epochs: 10
+  learning_rate: 0.0003
+  seed: 2022
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+references:
+  fixed_rig:
+  - - 1.72200568478
+    - -0.00475453292289
+    - 1.49491291905
+    - 0.0
+    - 0.0
+    - 64.5614792846793
+  - - -1.7
+    - 0.0
+    - 1.5
+    - 0.0
+    - 180.0
+    - 85.0
+  - - 1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 60.0
+    - 85.0
+  - - 1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -60.0
+    - 85.0
+  - - -1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 120.0
+    - 85.0
+  - - -1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -120.0
+    - 85.0
+  random_count: 3
+  seed: 20261115
+evaluation_threshold: 0.4
+protocol: mucar_v3_vehicle_lane_fresh_v1
+checkpoints:
+  analysis_interval: 108
+adaptation:
+  fifo_capacity: 6
+  updates_per_nonempty_decision: 2
+  bn_mode_default: normal
+  pm_schedule:
+    max_lr: 0.0004
+    weight_decay: 0.01
+    total_steps: 10008

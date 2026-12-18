@@ -42,6 +42,69 @@ class CanonicalEvaluationProvider(CaptureProvider):
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_two_task_scoring_masks_unknown_cells_and_fails_closed_without_lane_support(self):
+        from tests.fixtures.perception import camera_inputs
+
+        class TwoTaskPM(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.logits = torch.nn.Parameter(torch.tensor([[[[10., -10.], [10., -10.]]]]))
+                self.bn = torch.nn.BatchNorm2d(1)
+
+            def forward(self, inputs):
+                return dict(bev=self.bn(self.logits), lane=self.bn(self.logits))
+
+        model = TwoTaskPM().train()
+        original = deepcopy(model.state_dict())
+        case = dict(inputs=camera_inputs(), targets=dict(
+            vehicle_bev=torch.tensor([[[[1., 1.], [0., 0.]]]]),
+            lane_bev=torch.tensor([[[[1., 0.], [0., 0.]]]]),
+            lane_valid=torch.tensor([[[[True, True], [False, False]]]])), metadata={})
+        result = evaluate_cases(model, [case], supervision='vehicle_lane')
+        self.assertEqual(result['scores'], dict(vehicle=1/3, lane=1., signal=None))
+        self.assertEqual(result['counts']['lane']['known_cells'], 2)
+        self.assertTrue(model.training)
+        for key, value in original.items():
+            self.assertTrue(torch.equal(model.state_dict()[key], value))
+        empty = deepcopy(case)
+        empty['targets']['lane_valid'][:] = False
+        with self.assertRaisesRegex(ValueError, 'known lane cells'):
+            evaluate_cases(model, [case, empty], supervision='vehicle_lane')
+        with self.assertRaises(ValueError):
+            evaluate_cases(model, [], supervision='vehicle_lane')
+        missing = deepcopy(case); del missing['targets']['lane_bev']
+        with self.assertRaises((KeyError, ValueError)):
+            evaluate_cases(model, [missing], supervision='vehicle_lane')
+
+    def test_vehicle_only_scoring_pools_counts_and_does_not_claim_signal_absence(self):
+        class VehiclePM(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.bn = torch.nn.BatchNorm2d(3)
+
+            def forward(self, inputs):
+                image = self.bn(inputs['image'][:, 0])
+                return {'bev': image[:, :1, :200, :200] * 0 + 1}
+
+        model = VehiclePM().train()
+        original = deepcopy(model.state_dict())
+        cases = [CaptureProvider().case(RIG, 'design_validation', i) for i in range(2)]
+        for index, case in enumerate(cases):
+            truth = case['targets']['vehicle_bev']
+            truth.fill(0)
+            truth[:, :, :100 * (index + 1)] = 1
+            case['targets'] = {'vehicle_bev': truth}
+            case['metadata'] = {}  # Scoring never requires or fabricates auxiliary evidence.
+        result = evaluate_cases(model, cases, supervision='vehicle')
+        self.assertEqual(result['scores'], dict(vehicle=.75, lane=None, signal=None))
+        self.assertEqual(result['counts']['vehicle'], dict(tp=60000, fp=20000, fn=0, known_cells=80000))
+        for key in ('absent_count', 'signal_visibility', 'signal_observation', 'phase_counts'):
+            self.assertIsNone(result[key])
+        self.assertTrue(model.training)
+        self.assertTrue(model.bn.training)
+        for name, value in model.state_dict().items():
+            self.assertTrue(torch.equal(value, original[name]), name)
+
     def test_canonical_evaluation_reports_annotation_lineage_separately_and_rejects_mixing(self):
         rigs = reference_rigs(RIG, 1)
         canonical = evaluate_rigs(TinyPM(), CanonicalEvaluationProvider(), rigs, CHECKPOINT)

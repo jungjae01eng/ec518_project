@@ -21,6 +21,9 @@ from av_rig_design.data_collection.diser_25k_review import review_records
 
 REPO = native.AV_ROOT.parent
 CONFIG = native.AV_ROOT / 'configs/diser_random_six_collection_v2.yaml'
+ADDITIONAL_CONFIG = native.AV_ROOT / 'configs/diser_random_six_additional5k_v2.yaml'
+ADDITIONAL_PROTOCOL_SHA = '3f1d4bb137fcab96127c0290750b59c7aa90751dc3832048c679e24f4ecd6b3a'
+ADDITIONAL_SESSION = 'ec518-diser-random-5k'
 # The catalog receipt remains readable. New collection uses the separately validated protocol.
 PREVIOUS_RANDOM_SHA = 'ae9137f7238529ed2a6ebae7942048f19a79b44e46a251ea26feaca395e54c45'
 CATALOG_SHA = '9d21ebcc6d683c1f16473c9a6dee7476294b79349cf241f5e56427657f9be4bf'
@@ -67,6 +70,9 @@ def retry_available(history, count, now):
 def worker_command(args, mode):
     command = [sys.executable, '-B', '-u', '-m', MODULE, mode, '--output', str(args.output),
                '--server-root', str(args.server_root), '--port', str(args.port), '--tm-port', str(args.tm_port)]
+    config = getattr(args, 'config', CONFIG)
+    if config != CONFIG:
+        command.extend(['--config', str(config)])
     if args.approve_500:
         command.append('--approve-500')
     return command
@@ -156,7 +162,7 @@ def run_with_recovery(args, spec, steps):
                     or not isinstance(event['time'], (int, float)) or not math.isfinite(event['time'])):
                 raise ValueError('Invalid crash recovery history.')
         count = len(read_dataset(root, spec, steps)['samples'])
-        if count < TARGET and not retry_available(history, count, time.time()):
+        if count < train_target(spec) and not retry_available(history, count, time.time()):
             raise RuntimeError('CARLA retry limit reached. Preserved history requires review before resuming.')
         while True:
             previous = set((root / 'server-episodes').glob('*'))
@@ -183,19 +189,30 @@ def run_with_recovery(args, spec, steps):
                   f'Retrying through native recovery in {RETRY_DELAY}s.', flush=True)
             time.sleep(RETRY_DELAY)
             check_host(args.server_root, args.port, args.tm_port)
-            check_disk(root, read_dataset(root, spec, steps)['samples'], TARGET)
+            check_disk(root, read_dataset(root, spec, steps)['samples'], train_target(spec), train_target(spec))
 
 
-def checked_protocol():
-    plan, steps = native.load_plan(CONFIG)
+def train_target(spec):
+    return len(native.plan_steps(spec['plan'])) * spec['plan']['splits']['train']['trials']
+
+
+def collection_session(config):
+    return ADDITIONAL_SESSION if config == ADDITIONAL_CONFIG else SESSION
+
+
+def checked_protocol(config=CONFIG):
+    expected = {CONFIG: PROTOCOL_SHA, ADDITIONAL_CONFIG: ADDITIONAL_PROTOCOL_SHA}
+    if config not in expected:
+        raise ValueError('Use the pinned original25k or additional5k collection configuration')
+    plan, steps = native.load_plan(config)
     spec = native.protocol(plan, auxiliary=True)
-    if native.content_hash(spec) != PROTOCOL_SHA:
-        raise ValueError(f'Production plan, camera calibration, or collection sources differ from the validated protocol: {CONFIG}')
+    if native.content_hash(spec) != expected[config]:
+        raise ValueError(f'Production plan, camera calibration, or collection sources differ from the validated protocol: {config}')
     return spec, steps
 
 
-def session_active():
-    result = subprocess.run(['tmux', '-L', 'default', 'has-session', '-t', '=' + SESSION], capture_output=True, text=True)
+def session_active(session=SESSION):
+    result = subprocess.run(['tmux', '-L', 'default', 'has-session', '-t', '=' + session], capture_output=True, text=True)
     if result.returncode and not any(msg in result.stderr.lower() for msg in
                                       ('no server running', 'no such file', "can't find session")):
         raise RuntimeError(f'Cannot inspect tmux: {result.stderr.strip()}')
@@ -244,8 +261,9 @@ def check_host(server, port, tm_port, parent_pid=None):
                 raise RuntimeError(f'Cannot reserve local port {number}: {error}') from error
 
 
-def check_disk(root, rows, endpoint):
+def check_disk(root, rows, endpoint, target=None):
     """Size the next phase from the pilot and up to 100 recent records on this filesystem."""
+    target = TARGET if target is None else target
     recent = rows[-100:]
     paths = [root / 'train' / row['path'] for row in recent]
     observed = sum(path.stat().st_size for path in paths)
@@ -254,10 +272,10 @@ def check_disk(root, rows, endpoint):
     per_record = math.ceil(1.15 * max(PILOT_BYTES_PER_RECORD, observed / max(1, len(recent))))
     free = shutil.disk_usage(root if root.is_dir() else root.parent).free
     needed = (endpoint - len(rows)) * per_record + RESERVE
-    full = (TARGET - len(rows)) * per_record + RESERVE
-    phase = f'To {endpoint:,}: {needed / GIB:.1f} GiB. ' if endpoint != TARGET else ''
+    full = (target - len(rows)) * per_record + RESERVE
+    phase = f'To {endpoint:,}: {needed / GIB:.1f} GiB. ' if endpoint != target else ''
     print(f'Disk: {free / GIB:.1f} GiB free. {phase}'
-          f'To {TARGET:,}: {full / GIB:.1f} GiB (15% margin and 8 GiB reserve).', flush=True)
+          f'To {target:,}: {full / GIB:.1f} GiB (15% margin and 8 GiB reserve).', flush=True)
     if free < needed:
         raise RuntimeError('Insufficient disk space for the next collection phase.')
     return per_record
@@ -320,7 +338,8 @@ def show_review(root, report):
 
 
 def completion_receipt(root):
-    return {'records': TARGET, 'config_sha256': native.content_hash(native.read_json(root / 'protocol.json')),
+    spec = native.read_json(root / 'protocol.json')
+    return {'records': train_target(spec), 'config_sha256': native.content_hash(spec),
             'train_manifest_sha256': native.checksum(root / 'train/manifest.json')}
 
 
@@ -351,6 +370,7 @@ def review_gate(root, manifest, approve):
 def run_worker(args, spec, steps):
     root = args.output
     plan = spec['plan']
+    target = train_target(spec)
     # The native CLI's --trial-limit is relative. Establish our absolute stop only after
     # native crash recovery and keep the same lease through capture and publication.
     with native.writer_lease(root):
@@ -368,12 +388,12 @@ def run_worker(args, spec, steps):
             raise ValueError('Approval applies only at exactly 500 committed records.')
         if n == GATE and not approved and not review_gate(root, manifest, args.approve_500):
             return
-        if n == TARGET:
+        if n == target:
             native.save_json(root / 'launcher/verified-train.json', completion_receipt(root))
-            print(f'Complete: {TARGET:,} TRAIN records hash-verified.', flush=True)
+            print(f'Complete: {target:,} TRAIN records hash-verified.', flush=True)
             return
-        endpoint = GATE if not continuous and n < GATE else TARGET
-        per_record = check_disk(root, rows, endpoint)
+        endpoint = GATE if not continuous and n < GATE else target
+        per_record = check_disk(root, rows, endpoint, target)
         check_host(args.server_root, args.port, args.tm_port,
                    parent_pid=os.getppid() if args.mode == 'attempt' else None)
         town = plan['splits']['train']['town']
@@ -390,7 +410,7 @@ def run_worker(args, spec, steps):
             review_gate(root, verified, approve=False)
         else:
             native.save_json(root / 'launcher/verified-train.json', completion_receipt(root))
-            print(f'Complete: {TARGET:,} TRAIN records hash-verified.', flush=True)
+            print(f'Complete: {target:,} TRAIN records hash-verified.', flush=True)
 
 
 def status(root):
@@ -400,10 +420,11 @@ def status(root):
         return
     spec = native.read_json(root / 'protocol.json')
     digest = native.content_hash(spec)
-    if digest not in (PROTOCOL_SHA, PREVIOUS_RANDOM_SHA, CATALOG_SHA):
+    if digest not in (PROTOCOL_SHA, ADDITIONAL_PROTOCOL_SHA, PREVIOUS_RANDOM_SHA, CATALOG_SHA):
         raise ValueError('This is a different dataset protocol.')
-    if digest == PROTOCOL_SHA:
-        print(f'Host tmux session {SESSION}: {"active" if session_active() else "inactive"}')
+    if digest in (PROTOCOL_SHA, ADDITIONAL_PROTOCOL_SHA):
+        session = ADDITIONAL_SESSION if digest == ADDITIONAL_PROTOCOL_SHA else SESSION
+        print(f'Host tmux session {session}: {"active" if session_active(session) else "inactive"}')
     else:
         print('Historical acquisition protocol. Status and saved verification are available.')
     steps = native.plan_steps(spec['plan'])
@@ -412,14 +433,16 @@ def status(root):
         print('TRAIN manifest unavailable. Use resume to reconcile the published trials.')
         return
     n = len(manifest['samples'])
-    print(f'Committed TRAIN: {n:,}/{TARGET:,}. Remaining: {TARGET - n:,}.')
-    if n < TARGET:
-        print(f'Next manifest ID: train-{n:07d}. Native recovery checks published trials before drawing.')
+    target = train_target(spec)
+    print(f'Committed TRAIN: {n:,}/{target:,}. Remaining: {target - n:,}.')
+    if n < target:
+        next_index = spec['plan']['splits']['train'].get('sample_index_offset', 0) + n
+        print(f'Next manifest ID: train-{next_index:07d}. Native recovery checks published trials before drawing.')
     if (root / 'launcher/review-500.json').exists():
         show_review(root, read_review(root, manifest))
     if not plan_is_random(spec) and n >= GATE:
         print('500-record approval: ' + ('recorded' if check_approval(root, manifest) else 'pending'))
-    if n == TARGET:
+    if n == target:
         path = root / 'launcher/verified-train.json'
         verified = path.exists() and native.read_json(path) == completion_receipt(root)
         print('Final native verification: ' + ('recorded' if verified else 'pending'))
@@ -433,9 +456,9 @@ def status(root):
               f"{sum(event['retry'] for event in failures)} reserved retries. History: {history_path}")
 
 
-def start_session(log_path, command):
+def start_session(log_path, command, session=SESSION):
     # tmux executes this argument vector directly. Only the constant tee pipeline is shell code.
-    subprocess.run(['tmux', '-L', 'default', 'new-session', '-d', '-s', SESSION, '-c', str(REPO),
+    subprocess.run(['tmux', '-L', 'default', 'new-session', '-d', '-s', session, '-c', str(REPO),
                     'bash', '-c', 'set -o pipefail; log=$1; shift; "$@" 2>&1 | tee -ai -- "$log"',
                     'diser-25k', str(log_path), *command], check=True)
 
@@ -457,8 +480,11 @@ def prepared_empty(root, spec, steps):
 
 def launch(args, spec, steps):
     root = args.output
-    if session_active():
-        raise RuntimeError(f'tmux session {SESSION} is already active. Use the status command.')
+    config = getattr(args, 'config', CONFIG)
+    session = collection_session(config)
+    target = train_target(spec)
+    if session_active(session):
+        raise RuntimeError(f'tmux session {session} is already active. Use the status command.')
     initializing = args.mode in ('start', 'prepare')
     continuous = plan_is_random(spec)
     if continuous and args.approve_500:
@@ -498,11 +524,11 @@ def launch(args, spec, steps):
     published = len(list((root / 'train/trials').glob('trial-*'))) * len(steps)
     qa_only = not continuous and len(rows) <= GATE and published == GATE and not args.approve_500 and not (
         root / 'launcher/approval-500.json').exists()
-    if not qa_only and len(rows) < TARGET:
+    if not qa_only and len(rows) < target:
         check_host(args.server_root, args.port, args.tm_port)
-        check_disk(root, rows, GATE if not continuous and len(rows) < GATE else TARGET)
+        check_disk(root, rows, GATE if not continuous and len(rows) < GATE else target, target)
     train = spec['plan']['splits']['train']
-    print(f"Config: {CONFIG}\nTRAIN only: {train['town']}, all map layers, six cameras, "
+    print(f"Config: {config}\nTRAIN only: {train['town']}, all map layers, six cameras, "
           f"{train['trials']:,} trajectories, {len(steps)} saved observation(s) per trajectory.\nDataset: {root}")
     if args.check:
         print('Read-only preflight passed.')
@@ -524,13 +550,14 @@ def launch(args, spec, steps):
         log.write(f'{args.mode} {root}\n')
         log_path = log.name
     cmd = worker_command(args, 'worker')
-    start_session(log_path, cmd)
-    print(f'Started tmux session {SESSION}.\nLog: {log_path}')
+    start_session(log_path, cmd, session)
+    print(f'Started tmux session {session}.\nLog: {log_path}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=('start', 'prepare', 'resume', 'status', 'worker', 'attempt'))
+    parser.add_argument('--config', type=Path, default=CONFIG, help='pinned original25k or additional5k profile')
     parser.add_argument('--output', type=Path, default=os.environ.get('DISER_25K_OUTPUT', REPO / 'datasets/20261121_multitask_pretrain_25k_v2'))
     parser.add_argument('--server-root', type=Path, default=os.environ.get('CARLA_ROOT', REPO / 'assets/carla/0.9.15'))
     parser.add_argument('--port', type=int, default=2076)
@@ -547,6 +574,7 @@ def main():
     if args.check and args.mode not in ('start', 'resume'):
         parser.error('--check is only for start or resume')
     # Resolve relative user paths in the invoking terminal (the shell wrappers retain its cwd).
+    args.config = args.config.expanduser().resolve()
     args.output = args.output.expanduser()
     if args.output.is_symlink():
         parser.error('--output must name the dataset directory itself')
@@ -555,7 +583,7 @@ def main():
     if args.mode == 'status':
         status(args.output)
         return
-    spec, steps = checked_protocol()
+    spec, steps = checked_protocol(args.config)
     if args.mode in ('worker', 'attempt'):
         # CARLA owns a separate OS process group. Unwind its native context on a normal service stop.
         for sig in (signal.SIGTERM, signal.SIGHUP):

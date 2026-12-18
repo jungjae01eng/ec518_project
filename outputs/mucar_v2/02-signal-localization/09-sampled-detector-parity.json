@@ -1,0 +1,66 @@
+{
+  "checkpoint_sha256": "dc13f05b969af4bffc29b209928e205d8468c7dabf3a0cc1e9df854538e414bd",
+  "epoch": 30,
+  "global_step": 840,
+  "device": "cpu",
+  "parity_tolerance_absolute_logit": 0.0001,
+  "parity": {
+    "actual_training_helper": {
+      "count": 6974,
+      "max_abs_logit_error": 0.0,
+      "failures": 0
+    },
+    "image_border": {
+      "count": 89568,
+      "max_abs_logit_error": 0.0,
+      "failures": 0
+    },
+    "all_positive_pixels": {
+      "count": 7239,
+      "max_abs_logit_error": 0.0,
+      "failures": 0
+    },
+    "top10_pixels": {
+      "count": 120,
+      "max_abs_logit_error": 2.86102294921875e-06,
+      "failures": 0
+    }
+  },
+  "scenes": 12,
+  "saved_heatmaps_reproduced": true,
+  "proposals": 120,
+  "known_false_positives": 104,
+  "unknown": 16,
+  "false_positive_semantic_ids": {
+    "3": 43,
+    "6": 20,
+    "14": 12,
+    "21": 1,
+    "9": 7,
+    "16": 5,
+    "18": 3,
+    "13": 2,
+    "20": 2,
+    "15": 5,
+    "8": 1,
+    "27": 1,
+    "19": 2
+  },
+  "false_positives_sampled_during_training": 0,
+  "false_positives_with_light_in_9x9": 2,
+  "sampled_positive_logit_quantiles": [
+    -2.4558258056640625,
+    0.4079720079898834,
+    2.4068868160247803,
+    4.222812175750732,
+    7.078027248382568
+  ],
+  "sampled_negative_logit_quantiles": [
+    -19.17549705505371,
+    -5.726910352706909,
+    -3.302580952644348,
+    0.3221509248018269,
+    7.08390474319458
+  ],
+  "checkpoint_and_model_unchanged": true
+}

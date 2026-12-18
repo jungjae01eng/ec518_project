@@ -319,6 +319,41 @@ def _lane_from_teacher(teacher, ego_to_world, frame):
     return lane, valid, evidence
 
 
+def strict_lane_from_teacher(teacher, ego_to_world, frame):
+    """Admit native B+C lane supervision for arbitrary-road PPO observations.
+
+    Reuse the historical rasterizer without its optional-task failure masking.
+    The nadir teacher is independent of the candidate RGB rig. Its semantic and
+    depth arrays are supervision evidence, never policy or PM prediction inputs.
+    Empty known support is a valid observation and must not resample the scene.
+    """
+    # Require complete native evidence before constructing same-frame targets.
+    required = ('rgb', 'semantic', 'depth_m', 'intrinsics', 'sensor_to_world',
+                'frame', 'rgb_frame', 'semantic_frame', 'depth_frame',
+                'depth_convention', 'roadline_tag', 'road_tag', 'nonpaint_ground_tags')
+    if not isinstance(teacher, dict) or any(key not in teacher for key in required):
+        raise ValueError('Arbitrary-road lane teacher is missing native capture evidence')
+    semantic = np.asarray(teacher['semantic'])
+    if np.asarray(teacher['rgb']).shape != (*semantic.shape, 3):
+        raise ValueError('Lane teacher RGB and semantic image dimensions differ')
+    tags = teacher['nonpaint_ground_tags']
+    if (not isinstance(tags, dict) or set(tags) != {'Sidewalk', 'Terrain'}
+            or any(not isinstance(value, (int, np.integer)) or isinstance(value, (bool, np.bool_))
+                   for value in (*tags.values(), teacher['road_tag'], teacher['roadline_tag']))
+            or len(set((*tags.values(), teacher['road_tag'], teacher['roadline_tag']))) != 4):
+        raise ValueError('Lane teacher requires distinct native Road, RoadLines, Sidewalk and Terrain IDs')
+    lane, valid, evidence = _lane_from_teacher(teacher, ego_to_world, frame)
+    ground = evidence['ground_negatives']
+    if ground.get('status') == 'unavailable' or ground.get('missing_classes'):
+        raise ValueError(f"Invalid native lane-negative evidence: {ground}")
+    # Keep the B+C target definition and unknown support exactly unchanged.
+    if (lane.shape != (1, 200, 200) or valid.shape != lane.shape
+            or lane.dtype != np.uint8 or valid.dtype != bool
+            or np.any(lane.astype(bool) & ~valid)):
+        raise ValueError('Native lane target violates the shared BEV contract')
+    return lane, valid, evidence
+
+
 def _state(value):
     if isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_)):
         return int(value) if value in (0, 1, 2) else -1

@@ -1,0 +1,77 @@
+{
+  "run": "20261123_020502_diser-frozen4500",
+  "execution_date": "2026-11-23",
+  "status": "completed",
+  "possible_scc_job": 8879816,
+  "job_id_evidence": "Scratch path in train.log. Scheduler accounting unavailable.",
+  "executed_git_revision": null,
+  "saved_config_sha256": {
+    "resolved_hparams": "966328ce555e79ec72a5e96a988ba55d54b7aa47c25165c5d0c454402cff4572",
+    "hydra_composed": "6df7cec5d7bdf9b74605777369f3d4d225df163e86837e856d3c309ce51d910c",
+    "hydra_overrides": "3aa8a235200d720b1920cc9d5c3f2e168937e139533c0ce11ec2f65fa234f611"
+  },
+  "dataset_and_initializer": {
+    "kind": "carla_manifest_sha256",
+    "manifests": {
+      "train": "6f054b7b80b2d8eff0a65bc186278cb42d26846f6b0354ec44ed72a324fcf9c4"
+    },
+    "initialization_checkpoint_sha256": "0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16"
+  },
+  "last_checkpoint_sha256": "a41603fff48ef074f481965e48c7d6ac38b786983dd82116a931b96c577f85af",
+  "saved_epoch_checkpoints": 40,
+  "last_recorded_epoch": 40,
+  "last_recorded_update": 11280,
+  "evaluation": {
+    "same_town_holdout_samples": 2500,
+    "pooled_equals_sum_of_per_scene_counts": true,
+    "checkpoint_digests": {
+      "nuScenes pretrained": "0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16",
+      "Stage 1 epoch 40": "a41603fff48ef074f481965e48c7d6ac38b786983dd82116a931b96c577f85af"
+    },
+    "selected_scenes": [
+      {
+        "category": "representative",
+        "sample_id": "train-0005885",
+        "scene_seed": 5927,
+        "sample_sha256": "087c1e5ba79d4f7fc13a0242941ea39cc4fee65fb6029a93073eb134fb1d5e35",
+        "ground_truth_cells": 93
+      },
+      {
+        "category": "largest_improvement",
+        "sample_id": "train-0006573",
+        "scene_seed": 6615,
+        "sample_sha256": "7db55a48ad26e96572b238d7a6ff13f290d81f4e24e43156199134c914f8605b",
+        "ground_truth_cells": 95
+      },
+      {
+        "category": "poor_stage1_result",
+        "sample_id": "train-0004505",
+        "scene_seed": 4547,
+        "sample_sha256": "5763a8b2129d584f5a7094174381dc52159b12b104c7536486414911247b137e",
+        "ground_truth_cells": 67
+      },
+      {
+        "category": "most_occupied_cells",
+        "sample_id": "train-0006332",
+        "scene_seed": 6374,
+        "sample_sha256": "a4df62872c180677b0128cebf937848f2d6075f8d99d32e3f121fb8f8f4ba979",
+        "ground_truth_cells": 387
+      },
+      {
+        "category": "fewest_occupied_cells",
+        "sample_id": "train-0004831",
+        "scene_seed": 4873,
+        "sample_sha256": "4d57389fe21d45027938f7cc9ca073a4fc4901d6483c1650ec084541e81d2328",
+        "ground_truth_cells": 14
+      }
+    ],
+    "selected_scene_table_sha256": "43c377124791f95756e296a812f5028102ac18ba01032c52691b1c528197281d",
+    "figure_scene": "train-0005885",
+    "figure_selection": "Closest Stage 1 scene IoU at 0.5 to pooled IoU, restricted to near-median target occupancy.",
+    "figure_sha256": "b6fea9991a7bb64d1d3bb6117c24e26f916b21890d11560722475dfd914804b3",
+    "selection_receipt_sha256": "e52ae47e46ff7f31e73001b07e78a323f3abfd1e6d9206200a7df61cd78cc913",
+    "source_verification_receipt_sha256": "4067306d837a0a622cdf79b0f8f6c463f36b654fac1d1ae9fc7f2551ff4dffda"
+  },
+  "archive_run": "archive/runs/frozen4500",
+  "archive_comparisons": "archive/runs/diagnostics/20261123_stage1-bev-prediction-comparisons"
+}

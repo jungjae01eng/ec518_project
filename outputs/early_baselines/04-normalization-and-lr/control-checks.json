@@ -1,0 +1,45 @@
+{
+  "date": "2026-11-20",
+  "scope": "One CPU update of the fixed-BatchNorm control and checks of the archived validation replay.",
+  "bn_preflight_receipt_sha256": "65aaf0c7055e374537b9b6476f87adccc98473b1d2f7f9a4a97e374f48fcda7a",
+  "bn_preflight": {
+    "physical_batch": 2,
+    "batchnorm": "fixed",
+    "donor_sha256": "6cb42aabd5b095db9e5ce69ce5f6d8903d594b149eca0214674bb21f60821f95",
+    "plan_sha256": "f052b1fc88a2978e738f504ddfde28ff58c9dc8eb20f4d559801adf2703bf621",
+    "scenes": 2,
+    "native_updates": 1,
+    "updates_by_camera_count": {
+      "3": 1
+    },
+    "device": "cpu",
+    "restored_donor_model_tensors": 435,
+    "restored_donor_moments": true,
+    "optimizer_start_step": 25000,
+    "rng_digests": null,
+    "bn_layers": 55,
+    "bn_trainable_affine": 110,
+    "bn_affine_changed": 108,
+    "torch_version": "1.11.0+cu113",
+    "cudnn_benchmark": false,
+    "cudnn_deterministic": false,
+    "cudnn_tf32": true,
+    "matmul_tf32": true
+  },
+  "replay_receipt_sha256": "c54c9795a3349bfdc328d4c6eb1d8fc3203f4cc4d7e142e8d7509e2ced96477e",
+  "replay_verification": {
+    "historical_epoch_checkpoints_verified": 16,
+    "source_manifests_verified": [
+      "train",
+      "val"
+    ],
+    "original_nuscenes_donor_verified": true,
+    "original_stage1_intermediate_checkpoints_verified": 2,
+    "original_event_files_verified": 2,
+    "new_control_snapshots_verified": 8,
+    "identical_git_status": true,
+    "all_control_snapshots_scored_on_val_scenes": 1500,
+    "per_checkpoint_val_vehicle_cells": 1428914,
+    "torch_test_set_used": false
+  }
+}

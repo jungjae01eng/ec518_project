@@ -1,0 +1,30 @@
+# DISeR-aligned two-task extension; this is not the historical 25k protocol.
+protocol: vehicle_lane_stage1_bc30k_90_10_v1
+seed: 2022
+train_records: 30000
+epochs: 40
+batch_size: 16
+accumulate_grad_batches: 1
+updates_per_epoch: 1875
+total_updates: 75000
+sample_presentations: 1200000
+camera_counts: [1, 2, 3, 4, 5, 6]
+precision: 32
+batchnorm: normal
+threshold: 0.4
+gradient_clip_norm: 5.0
+checkpoint_every_updates: 1000
+num_workers: 2
+optimizer:
+  lr: 0.004
+  weight_decay: 0.0000001
+scheduler:
+  max_lr: 0.004
+  total_steps: 75000
+  div_factor: 10
+  final_div_factor: 10
+  pct_start: 0.3
+  cycle_momentum: false
+loss_weights:
+  vehicle: 1.8
+  lane: 0.2

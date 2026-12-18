@@ -1,0 +1,14 @@
+{
+  "finetune_job": 9062482,
+  "source_checkpoint": "stage2-10k-5epochs-9035149/step_checkpoints/epoch=4-step=25000.ckpt",
+  "source_sha256": "bb81244cca120061d91552d8805548adacaac46876d121d3bfc290a78d7b781b",
+  "selected_checkpoint": "finetune_9062482/best_signal.ckpt",
+  "selected_sha256": "d35c863975a623807a07da0165dd9356dbffedc2d1df2dd46ecae638fe8a15c7",
+  "source_launcher": "source_for_jungjae/finetune_signal_head.sh",
+  "trainable": "signal_head",
+  "optimizer": "AdamW",
+  "learning_rate": 0.001,
+  "loss": "cross_entropy",
+  "batch_size": 8,
+  "selection_metric": "balanced_accuracy"
+}

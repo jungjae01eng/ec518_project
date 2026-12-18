@@ -1,0 +1,91 @@
+# Bounded EC518 vehicle-only DISeR-style development search, not exact upstream replay.
+# Start a new expanded-bank run from the donor. Its own verified preflight may
+# resume into the long run; never resume the earlier local 36-decision smoke.
+version: 1
+experiment: B
+canonical_annotations: null
+environment:
+  single_cam: false
+  episode_len: 6
+  objective: vehicle
+  updates_per_case: 1
+  cam_threshold: 0.5
+  reward_weights:
+    vehicle: 1.0
+    lane: 0.0
+    signal: 0.0
+  supervision: vehicle
+perception:
+  architecture: VehicleOnlyPerception
+  loss_coefficients:
+    vehicle: 1.0
+    lane: 0.0
+    signal: 0.0
+  common_checkpoint: null
+budget:
+  search_timesteps: 5004
+  final_adaptation_updates: null
+ppo:
+  n_steps: 18
+  batch_size: 6
+  n_epochs: 10
+  learning_rate: 0.0003
+  seed: 2022
+# This stream chooses six distinct TRAIN layouts before rendering each nonempty rig.
+sampling:
+  train_cases_per_decision: 6
+  seed: 2026120718
+# Both intervals end at complete PPO rollouts. Retain analysis boundaries and
+# two rotating recovery checkpoints; final 5,004 is retained separately.
+checkpoints:
+  analysis_interval: 108
+  recovery_interval: 18
+  recovery_keep: 2
+# Safety gate for the development run, not a target research metric. Require
+# two consecutive analysis failures after saving the latest paired checkpoint.
+health_gate:
+  minimum_fixed_six_dv_iou: 0.05
+  consecutive_failures: 2
+  stop_on_prediction_collapse: true
+references:
+  fixed_rig:
+  - - 1.72200568478
+    - -0.00475453292289
+    - 1.49491291905
+    - 0.0
+    - 0.0
+    - 64.5614792846793
+  - - -1.7
+    - 0.0
+    - 1.5
+    - 0.0
+    - 180.0
+    - 85.0
+  - - 1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 60.0
+    - 85.0
+  - - 1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -60.0
+    - 85.0
+  - - -1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 120.0
+    - 85.0
+  - - -1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -120.0
+    - 85.0
+  random_count: 3
+  seed: 20261115
+evaluation_threshold: 0.4
+protocol: vehicle_bank_long_v1

@@ -14,6 +14,7 @@ import torch
 TASKS = ('vehicle', 'signal', 'lane')
 INPUTS = ('image', 'intrinsics', 'extrinsics')
 TARGETS = ('vehicle_bev', 'lane_bev', 'lane_valid', 'signal_state', 'signal_eligible')
+VEHICLE_LANE_TARGETS = ('vehicle_bev', 'lane_bev', 'lane_valid')
 
 
 def _array(value):
@@ -25,6 +26,14 @@ def _partition_key(metadata):
     if (not isinstance(fingerprint, str) or not fingerprint
             or not isinstance(junction, Integral) or isinstance(junction, bool)):
         raise ValueError('Capture needs a map fingerprint and integer junction identity')
+    if metadata.get('fresh_scene_protocol') in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1'):
+        # V3 partitions entire maps. Preserve the measured junction separately.
+        name = metadata.get('map_name')
+        if (not isinstance(name, str) or not name or '/' in name
+                or len(fingerprint) != 64
+                or any(char not in '0123456789abcdef' for char in fingerprint)):
+            raise ValueError('Fresh capture requires actual map name and OpenDRIVE hash')
+        return 'whole-map:' + name, -1
     return fingerprint, int(junction)
 
 
@@ -75,11 +84,16 @@ def _visibility_group(metadata, count, eligible):
     return 'visible' if aggregate is True else 'invisible' if aggregate is False else 'unknown'
 
 
-def _tensor_case(case, device):
+def _tensor_case(case, device, *, supervision='multitask'):
+    """Transfer only the explicitly selected supervision, never invent absent tasks."""
+    if supervision not in ('multitask', 'vehicle', 'vehicle_lane'):
+        raise ValueError('Unknown perception supervision mode')
+    target_keys = (('vehicle_bev',) if supervision == 'vehicle' else
+                   VEHICLE_LANE_TARGETS if supervision == 'vehicle_lane' else TARGETS)
     return ({key: torch.as_tensor(_array(case['inputs'][key]), device=device)
              for key in INPUTS},
             {key: torch.as_tensor(_array(case['targets'][key]), device=device)
-             for key in TARGETS})
+             for key in target_keys})
 
 
 def annotation_contract_identity(canonical_contract):
@@ -149,16 +163,99 @@ def _validate_lane_annotation(metadata, targets, role, canonical_contract):
             raise ValueError('Canonical annotation target hash differs: ' + name)
 
 
-def validate_capture_case(case, role, partitions, provider_kind, requested_rig, canonical_contract=None):
+def _validate_reviewed_vehicle_lane(metadata, targets, frame, count):
+    """Require current teacher evidence at an externally reviewed catalog anchor.
+
+    The provider verifies review/catalog asset hashes before capture. This check
+    binds its delivered case to that review and current frame; metadata alone is
+    not a substitute for reviewing new road geometry.
+    """
+    if (metadata.get('task_scope') != 'vehicle_lane'
+            or metadata.get('vehicle_target_scope') != 'npc_and_static_vehicle_components_excluding_ego'
+            or metadata.get('fresh_scene_protocol') != 'mucar_v3_vehicle_lane_fresh_v1'
+            or metadata.get('lane_status') != 'reviewed_scoped'):
+        raise ValueError('Two-task capture requires reviewed Stage 1-compatible target semantics')
+    for key in ('capture_configuration_sha256', 'lane_review_sha256',
+                'lane_negative_mask_sha256', 'lane_catalog_sha256'):
+        digest = metadata.get(key)
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(value not in '0123456789abcdef' for value in digest)):
+            raise ValueError('Two-task capture requires verified acquisition/review identity: ' + key)
+    for key in ('layout_id', 'scene_signature', 'approach_id'):
+        if not isinstance(metadata.get(key), str) or not metadata[key]:
+            raise ValueError('Two-task capture requires scene/anchor identity: ' + key)
+    if metadata.get('lane_review_approach_id') != metadata['approach_id']:
+        raise ValueError('Lane review belongs to another catalog approach')
+    ego = np.asarray(metadata.get('ego_world_pose_carla'), dtype=np.float64)
+    reviewed = np.asarray(metadata.get('lane_review_ego_pose_carla'), dtype=np.float64)
+    if (ego.shape != (4, 4) or reviewed.shape != (4, 4)
+            or not np.isfinite(ego).all() or not np.isfinite(reviewed).all()
+            or not np.allclose(ego, reviewed, atol=2e-4, rtol=0)
+            or not np.allclose(ego[3], [0., 0., 0., 1.], atol=1e-6, rtol=0)
+            or abs(np.linalg.det(ego[:3, :3])) < 1e-8):
+        raise ValueError('Current ego pose differs from the reviewed lane anchor')
+    # All teacher modalities and per-camera annotation sensors share the RGB tick.
+    for key, length in (('teacher_frame_ids', 3), ('semantic_frame_ids', count), ('depth_frame_ids', count)):
+        frames = metadata.get(key)
+        if (not isinstance(frames, (list, tuple)) or len(frames) != length
+                or any(not isinstance(value, Integral) or isinstance(value, bool)
+                       or value != frame for value in frames)):
+            raise ValueError('Two-task teacher/annotation frames differ: ' + key)
+    if metadata.get('lane_source_frame') != frame:
+        raise ValueError('Two-task lane labels must use the current teacher frame')
+    if not _array(targets['lane_valid']).any():
+        raise ValueError('Two-task capture has no known lane supervision')
+
+
+def _validate_native_vehicle_lane(metadata, targets, frame):
+    """Admit the explicit NPC-only/native teacher contract without anchor masks."""
+    if (metadata.get('task_scope') != 'vehicle_lane'
+            or metadata.get('vehicle_target_scope') != 'npc_only'
+            or metadata.get('lane_status') != 'native_bc_depth_ground_v1'
+            or metadata.get('requested_npcs') != 15 or metadata.get('actual_npcs') != 15
+            or len(metadata.get('npc_actors', [])) != 15):
+        raise ValueError('DISeR-aligned capture requires 15 NPC-only targets and native lane evidence')
+    for key in ('capture_configuration_sha256', 'scene_signature', 'lane_teacher_sha256'):
+        value = metadata.get(key)
+        if not isinstance(value, str) or len(value) != 64 or any(c not in '0123456789abcdef' for c in value):
+            raise ValueError('Missing DISeR-aligned acquisition identity: ' + key)
+    if (metadata.get('teacher_frame_ids') != [frame] * 3
+            or metadata.get('lane_source_frame') != frame
+            or metadata.get('lane_evidence', {}).get('source_frame') != frame):
+        raise ValueError('Native lane teacher and RGB frames differ')
+    for key in ('ego_world_pose_carla', 'lane_teacher_world_pose_carla'):
+        pose = np.asarray(metadata.get(key), dtype=np.float64)
+        if (pose.shape != (4, 4) or not np.isfinite(pose).all()
+                or not np.allclose(pose[3], [0, 0, 0, 1])
+                or not np.allclose(pose[:3, :3].T @ pose[:3, :3], np.eye(3), atol=1e-5)):
+            raise ValueError('Native lane teacher requires valid measured poses')
+    # Empty known support stays masked and scores zero; it never redraws a scene.
+    evidence = metadata['lane_evidence']
+    lane, valid = _array(targets['lane_bev']), _array(targets['lane_valid'])
+    if (evidence.get('paint_cells') != int(lane.sum())
+            or evidence.get('known_negative_cells') != int((valid & ~lane.astype(bool)).sum())
+            or evidence.get('unknown_cells') != int((~valid).sum())):
+        raise ValueError('Native lane evidence and target support differ')
+
+
+def validate_capture_case(case, role, partitions, provider_kind, requested_rig, canonical_contract=None,
+                          *, supervision='multitask'):
     """Check one RGB/target/provenance bundle without model or simulator mutation."""
     if role not in ('train', 'design_validation') or role not in partitions:
         raise ValueError('Only declared TRAIN/design-validation captures are admitted')
     if provider_kind not in ('live', 'replay'):
         raise ValueError('Declare a live or checksum-verified replay provider')
+    if supervision not in ('multitask', 'vehicle', 'vehicle_lane'):
+        raise ValueError('Unknown perception supervision mode')
+    vehicle_only = supervision == 'vehicle'
+    two_task = supervision == 'vehicle_lane'
+    if (vehicle_only or two_task) and canonical_contract is not None:
+        raise ValueError('Vehicle-bank supervision cannot use a canonical lane contract')
     if set(case) != {'inputs', 'targets', 'metadata'}:
         raise ValueError('Separate RGB/calibration, targets and metadata in each capture')
     inputs, targets, metadata = case['inputs'], case['targets'], case['metadata']
-    if set(inputs) != set(INPUTS) or set(targets) != set(TARGETS):
+    target_keys = ('vehicle_bev',) if vehicle_only else VEHICLE_LANE_TARGETS if two_task else TARGETS
+    if set(inputs) != set(INPUTS) or set(targets) != set(target_keys):
         raise ValueError('Unexpected inference or target fields')
     image = _array(inputs['image'])
     count = image.shape[1] if image.ndim == 5 else 0
@@ -171,26 +268,39 @@ def validate_capture_case(case, role, partitions, provider_kind, requested_rig, 
         if (matrices.shape != (1, count, size, size) or matrices.dtype != np.float32
                 or not np.isfinite(matrices).all() or np.any(np.abs(np.linalg.det(matrices)) < 1e-8)):
             raise ValueError('Invalid ordered camera ' + key)
-    for key in ('vehicle_bev', 'lane_bev', 'lane_valid'):
+    for key in (('vehicle_bev',) if vehicle_only else ('vehicle_bev', 'lane_bev', 'lane_valid')):
         value = _array(targets[key])
         if value.shape != (1, 1, 200, 200) or not np.isin(value, [0, 1]).all():
             raise ValueError('Invalid shared-grid ' + key)
-    if _array(targets['lane_valid']).dtype != bool:
-        raise ValueError('Lane validity must be boolean')
-    if np.any(_array(targets['lane_bev'])[~_array(targets['lane_valid'])]):
-        raise ValueError('Unknown lane cells cannot contain positive labels')
-    state, eligible = _array(targets['signal_state']), _array(targets['signal_eligible'])
-    if (state.shape != (1,) or eligible.shape != (1,) or state.dtype != np.int64 or eligible.dtype != bool
-            or not (int(state[0]) in (0, 1, 2) if eligible[0] else int(state[0]) == -1)):
-        raise ValueError('Signal class/eligibility disagree')
-    association_record = metadata.get('signal_association')
-    if not isinstance(association_record, dict):
-        raise ValueError('Capture needs its camera-independent governing-signal association')
-    association = association_record.get('status')
-    if (metadata.get('signal_presence_valid') is not True
-            or bool(eligible[0]) and (association != 'unique' or metadata.get('signal_presence') is not True)
-            or not bool(eligible[0]) and (association != 'absent' or metadata.get('signal_presence') is not False)):
-        raise ValueError('Signal eligibility must distinguish unique governing lights from confirmed absence')
+    if vehicle_only:
+        # A vehicle-only bank declares unsupported auxiliary tasks, never absence.
+        fresh = metadata.get('fresh_scene_protocol') == 'mucar_v3_fresh_v1'
+        digest = metadata.get('capture_configuration_sha256' if fresh else 'bank_manifest_sha256')
+        if (metadata.get('task_scope') != 'vehicle_only'
+                or metadata.get('vehicle_target_scope') != 'npc_only'
+                or not isinstance(digest, str) or len(digest) != 64
+                or any(value not in '0123456789abcdef' for value in digest)
+                or not isinstance(metadata.get('layout_id'), str) or not metadata['layout_id']
+                or not isinstance(metadata.get('scene_signature'), str) or not metadata['scene_signature']):
+            raise ValueError('Vehicle-only capture requires its verified NPC-only acquisition identity')
+    else:
+        if _array(targets['lane_valid']).dtype != bool:
+            raise ValueError('Lane validity must be boolean')
+        if np.any(_array(targets['lane_bev'])[~_array(targets['lane_valid'])]):
+            raise ValueError('Unknown lane cells cannot contain positive labels')
+    if not vehicle_only and not two_task:
+        state, eligible = _array(targets['signal_state']), _array(targets['signal_eligible'])
+        if (state.shape != (1,) or eligible.shape != (1,) or state.dtype != np.int64 or eligible.dtype != bool
+                or not (int(state[0]) in (0, 1, 2) if eligible[0] else int(state[0]) == -1)):
+            raise ValueError('Signal class/eligibility disagree')
+        association_record = metadata.get('signal_association')
+        if not isinstance(association_record, dict):
+            raise ValueError('Capture needs its camera-independent governing-signal association')
+        association = association_record.get('status')
+        if (metadata.get('signal_presence_valid') is not True
+                or bool(eligible[0]) and (association != 'unique' or metadata.get('signal_presence') is not True)
+                or not bool(eligible[0]) and (association != 'absent' or metadata.get('signal_presence') is not False)):
+            raise ValueError('Signal eligibility must distinguish unique governing lights from confirmed absence')
     split = metadata.get('split')
     if (split not in (('train',) if role == 'train' else ('val', 'design_validation'))
             or metadata.get('role', role) != role or _partition_key(metadata) not in partitions[role]):
@@ -200,10 +310,18 @@ def validate_capture_case(case, role, partitions, provider_kind, requested_rig, 
     if (not isinstance(frame, Integral) or isinstance(frame, bool) or frame < 0
             or not isinstance(frames, (tuple, list)) or len(frames) != count
             or any(not isinstance(value, Integral) or isinstance(value, bool) or value != frame for value in frames)
-            or metadata.get('label_frame') != frame or metadata.get('signal_frame') != frame):
+            or metadata.get('label_frame') != frame
+            or not vehicle_only and not two_task and metadata.get('signal_frame') != frame):
         raise ValueError('Capture, calibration and labels must describe the same simulation frame')
-    _validate_lane_annotation(metadata, targets, role, canonical_contract)
-    if provider_kind == 'live' and ((canonical_contract is None and metadata.get('lane_source_frame') != frame)
+    if not vehicle_only:
+        _validate_lane_annotation(metadata, targets, role, canonical_contract)
+    if two_task:
+        if metadata.get('fresh_scene_protocol') == 'diser_aligned_vehicle_lane_v1':
+            _validate_native_vehicle_lane(metadata, targets, frame)
+        else:
+            _validate_reviewed_vehicle_lane(metadata, targets, frame, count)
+    if provider_kind == 'live' and ((not vehicle_only and canonical_contract is None
+                                    and metadata.get('lane_source_frame') != frame)
             or metadata.get('calibration_frame') != frame
             or not isinstance(metadata.get('world_episode_id'), (str, Integral))
             or isinstance(metadata.get('world_episode_id'), bool)):
@@ -220,7 +338,8 @@ def validate_capture_case(case, role, partitions, provider_kind, requested_rig, 
         raise ValueError('Rendered rig differs from the requested action geometry')
     if provider_kind == 'replay' and metadata.get('sample_checksum_verified') is not True:
         raise ValueError('Saved replay requires checksum-verified admitted samples')
-    _visibility_group(metadata, count, bool(eligible[0]))
+    if not vehicle_only and not two_task:
+        _visibility_group(metadata, count, bool(eligible[0]))
     identity = metadata.get('scene_id', metadata.get('sample_id'))
     if not isinstance(identity, str) or not identity:
         raise ValueError('Capture requires a reproducible scene identity')

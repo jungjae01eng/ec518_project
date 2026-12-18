@@ -1,6 +1,9 @@
 """Regression for padded and mixed-camera PPO minibatches."""
 
 from copy import deepcopy
+import hashlib
+from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -48,6 +51,70 @@ def observations(counts, legacy_axis=True):
 
 
 class PolicyCameraCountsTest(unittest.TestCase):
+    def test_two_task_encoder_loads_only_exact_wrapped_prefix_strictly(self):
+        class OwnedEncoder(nn.Module):
+            def __init__(self, backbone, *unused):
+                super().__init__()
+                self.backbone = backbone
+
+        backbone = nn.Conv2d(3, 4, 1)
+        state = {'backbone.cvt.encoder.backbone.'+k: v.clone() for k, v in backbone.state_dict().items()}
+        state['backbone.lane_head.weight'] = torch.zeros(1, 4, 1, 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'explicit-policy-fixture.ckpt'
+            torch.save(dict(state_dict=state), path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with mock.patch.object(policy_features, 'backbone', backbone), \
+                    mock.patch.object(policy_features, 'Encoder', OwnedEncoder), \
+                    mock.patch('av_rig_design.perception.cvt.inspect_vehicle_lane_stage1',
+                               return_value=dict(checkpoint_sha256=digest)) as admission:
+                model = BEVFeatureExtractor(None, ckpt_path=path, supervision='vehicle_lane',
+                                            expected_sha256=digest, expected_training_sources={'fixture': 'a'*64})
+                admission.assert_called_once()
+                self.assertEqual(model.encoder_provenance['encoder_prefix'], 'backbone.cvt.encoder.')
+                for key, value in backbone.state_dict().items():
+                    self.assertTrue(torch.equal(model.extractor.backbone.state_dict()[key], value))
+                del state['backbone.cvt.encoder.backbone.bias']
+                torch.save(dict(state_dict=state), path)
+                with self.assertRaisesRegex(ValueError, 'encoder tensors'):
+                    BEVFeatureExtractor(None, ckpt_path=path, supervision='vehicle_lane',
+                        expected_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                        expected_training_sources={'fixture': 'a'*64})
+
+    def test_completed_bc_encoder_uses_strict_bc_admission(self):
+        class OwnedEncoder(nn.Module):
+            def __init__(self, backbone, *unused):
+                super().__init__()
+                self.backbone = backbone
+        backbone = nn.Conv2d(3, 4, 1)
+        state = {'backbone.cvt.encoder.backbone.'+k: v.clone() for k,v in backbone.state_dict().items()}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)/'training.pt'
+            torch.save(dict(state_dict=state),path)
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            for protocol in ('vehicle_lane_stage1_bc30k_v1',
+                             'vehicle_lane_stage1_bc30k_70_30_v1',
+                             'vehicle_lane_stage1_bc30k_90_10_v1'):
+                with self.subTest(protocol=protocol), \
+                        mock.patch.object(policy_features,'backbone',backbone), \
+                        mock.patch.object(policy_features,'Encoder',OwnedEncoder), \
+                        mock.patch('av_rig_design.perception.stage1_donor.inspect_bc_donor',
+                            return_value=dict(protocol=protocol,checkpoint_sha256=digest)) as admission, \
+                        mock.patch('av_rig_design.perception.cvt.inspect_vehicle_lane_stage1') as historical:
+                    model = BEVFeatureExtractor(None,ckpt_path=path,supervision='vehicle_lane',
+                        expected_sha256=digest,expected_training_sources={'producer':'a'*64},
+                        donor_protocol=protocol,expected_protocol=protocol)
+                    admission.assert_called_once_with(path,expected_sha256=digest,
+                        expected_training_sources={'producer':'a'*64},expected_protocol=protocol)
+                    historical.assert_not_called()
+                    self.assertEqual(model.encoder_provenance['protocol'],protocol)
+                    for key,value in backbone.state_dict().items():
+                        self.assertTrue(torch.equal(model.extractor.backbone.state_dict()[key],value))
+                    with self.assertRaisesRegex(ValueError, 'differs from PM admission'):
+                        BEVFeatureExtractor(None,ckpt_path=path,supervision='vehicle_lane',
+                            expected_sha256=digest,donor_protocol=protocol,
+                            expected_protocol='different')
+
     def test_separate_policy_extractors_do_not_share_backbone_state(self):
         class OwnedEncoder(nn.Module):
             def __init__(self, backbone, *unused):

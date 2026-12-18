@@ -8,6 +8,7 @@ import numpy as np
 
 from av_rig_design.data_collection.diser_annotations import (
     annotate_observation,
+    strict_lane_from_teacher,
     corrected_vehicle_bev,
     released_vehicle_bev,
     released_vehicle_reference,
@@ -71,6 +72,69 @@ def footprint(center, yaw_degrees=0):
 
 
 class DiserAnnotationsTest(unittest.TestCase):
+    def test_strict_native_lane_reuses_historical_labels_at_arbitrary_world_poses(self):
+        source = ground_teacher()
+        source['semantic'][60, 60] = 24
+        source['rgb'] = np.zeros((*source['semantic'].shape, 3), np.uint8)
+        lane, valid, evidence = strict_lane_from_teacher(source, np.eye(4), 7)
+        old = observation()
+        old['auxiliary']['teacher'] = source
+        expected, _ = annotate_observation(old)
+        np.testing.assert_array_equal(lane, expected['lane_bev'])
+        np.testing.assert_array_equal(valid, expected['lane_valid'])
+        self.assertGreater(evidence['known_negative_cells'], 0)
+        self.assertGreater(evidence['unknown_cells'], 0)
+        # Different global road locations and headings preserve local geometry.
+        for x, y, yaw in ((143., -82., 25.), (-240., 310., -90.), (12., 111., 170.)):
+            angle = np.radians(yaw)
+            ego = np.array([[np.cos(angle), -np.sin(angle), 0., x],
+                            [np.sin(angle), np.cos(angle), 0., y],
+                            [0., 0., 1., 5.], [0., 0., 0., 1.]])
+            transformed = copy.deepcopy(source)
+            transformed['sensor_to_world'] = ego @ source['sensor_to_world']
+            actual_lane, actual_valid, _ = strict_lane_from_teacher(transformed, ego, 7)
+            np.testing.assert_array_equal(actual_lane, lane)
+            np.testing.assert_array_equal(actual_valid, valid)
+
+    def test_strict_native_lane_rejects_capture_errors_and_preserves_unknown(self):
+        source = ground_teacher(tag=1)  # Road is unknown, including no paint.
+        source['rgb'] = np.zeros((*source['semantic'].shape, 3), np.uint8)
+        lane, valid, _ = strict_lane_from_teacher(source, np.eye(4), 7)
+        self.assertFalse(lane.any())
+        self.assertFalse(valid.any())
+        cases = [('depth_frame', 8), ('depth_convention', 'ray_distance'),
+                 ('sensor_to_world', np.zeros((4, 4))), ('rgb', np.zeros((1, 1, 3))),
+                 ('nonpaint_ground_tags', {'Sidewalk': 1, 'Terrain': 10})]
+        for field, value in cases:
+            malformed = copy.deepcopy(source)
+            malformed[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                strict_lane_from_teacher(malformed, np.eye(4), 7)
+        missing = copy.deepcopy(source)
+        del missing['road_tag']
+        with self.assertRaises(ValueError):
+            strict_lane_from_teacher(missing, np.eye(4), 7)
+
+    def test_strict_native_lane_independent_of_zero_one_and_six_camera_rigs(self):
+        source = ground_teacher()
+        source['semantic'][60, 60] = 24
+        source['rgb'] = np.zeros((*source['semantic'].shape, 3), np.uint8)
+        before = pickle.dumps(source)
+        rng = pickle.dumps(np.random.get_state())
+        targets = []
+        for cameras in (0, 1, 6):
+            record = observation()
+            record['image'] = record['image'][:cameras]
+            record['intrinsics'] = record['intrinsics'][:cameras]
+            record['extrinsics'] = record['extrinsics'][:cameras]
+            # Only independent teacher + snapshot pose/frame enter annotation.
+            targets.append(strict_lane_from_teacher(source, record['ego_world_pose_carla'], record['frame'])[:2])
+        for lane, valid in targets[1:]:
+            np.testing.assert_array_equal(lane, targets[0][0])
+            np.testing.assert_array_equal(valid, targets[0][1])
+        self.assertEqual(before, pickle.dumps(source))
+        self.assertEqual(rng, pickle.dumps(np.random.get_state()))
+
     def test_geometry_checks_named_pairing_without_reconstructing_legacy_calibration(self):
         item = observation()
         args = (item['intrinsics'], item['extrinsics'], item['camera_ego_poses_carla'],

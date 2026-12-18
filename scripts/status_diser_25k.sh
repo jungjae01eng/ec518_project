@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Print saved six-camera TRAIN progress without starting a simulator.
 set -euo pipefail
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export PYTHONPATH="$repo${PYTHONPATH:+:$PYTHONPATH}"

@@ -76,7 +76,7 @@ class NativeOutputTest(unittest.TestCase):
             for stage, description in (('stage1', 'vehicle-bev'), ('stage2', 'multitask')):
                 cfg = compose(config_name='config', overrides=['+experiment=cvt_ec518_' + stage],
                               return_hydra_config=True)
-                self.assertEqual(Path(cfg.experiment.save_dir), PROJECT / 'outputs/training' / stage)
+                self.assertEqual(Path(cfg.experiment.save_dir), PROJECT / 'outputs/archive/runs/training' / stage)
                 self.assertRegex(cfg.experiment.uuid, r'^\d{8}_\d{6}_' + description + '$')
                 run = Path(cfg.experiment.save_dir) / cfg.experiment.uuid
                 self.assertEqual(Path(cfg.hydra.run.dir), run)

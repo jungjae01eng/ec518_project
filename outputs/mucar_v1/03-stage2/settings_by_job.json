@@ -1,0 +1,638 @@
+{
+  "9019514": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "datasets/multitask_10k_v1/train",
+      "labels_dir": "datasets/multitask_10k_v1/train",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "datasets/multitask_10k_v1/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "outputs/stage1/20261128_004205_vehicle-10k-scratch/validation_9019446/best.ckpt"
+    },
+    "loader": {
+      "batch_size": 1,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": 0.004,
+      "total_steps": 5000,
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 5000,
+      "log_every_n_steps": 50,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 1000,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 1
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "stage2-10k-weighted-9019514",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2/stage2-10k-weighted-9019514/resolved_config.yaml"
+  },
+  "9023008": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "${oc.env:EC518_DATA_ROOT}/train",
+      "labels_dir": "${data.dataset_dir}",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "${oc.env:EC518_DATA_ROOT}/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "${oc.env:EC518_STAGE1_CHECKPOINT}"
+    },
+    "loader": {
+      "batch_size": 1,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": "${optimizer.lr}",
+      "total_steps": "${trainer.max_steps}",
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 5000,
+      "log_every_n_steps": 50,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 1000,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 1
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "stage2-10k-weighted-9023008",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2/stage2-10k-weighted-9023008/.hydra/config.yaml"
+  },
+  "9023792": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "${oc.env:EC518_DATA_ROOT}/train",
+      "labels_dir": "${data.dataset_dir}",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "${oc.env:EC518_DATA_ROOT}/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "${oc.env:EC518_STAGE1_CHECKPOINT}"
+    },
+    "loader": {
+      "batch_size": 2,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": "${optimizer.lr}",
+      "total_steps": "${trainer.max_steps}",
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 5000,
+      "log_every_n_steps": 50,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 1000,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 1
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "stage2-10k-weighted-9023792",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2/stage2-10k-weighted-9023792/.hydra/config.yaml"
+  },
+  "9028608": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "datasets/multitask_10k_v1/train",
+      "labels_dir": "datasets/multitask_10k_v1/train",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "datasets/multitask_10k_v1/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "outputs/stage1/20261128_004205_vehicle-10k-scratch/validation_9019446/best.ckpt"
+    },
+    "loader": {
+      "batch_size": 2,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": 0.004,
+      "total_steps": 5000,
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 5000,
+      "log_every_n_steps": 50,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 2,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 1
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "smoke-9028608",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2_smoke/smoke-9028608/hparams.yaml"
+  },
+  "9034248": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "datasets/multitask_10k_v1/train",
+      "labels_dir": "datasets/multitask_10k_v1/train",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "datasets/multitask_10k_v1/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "outputs/stage1/20261128_004205_vehicle-10k-scratch/validation_9019446/best.ckpt"
+    },
+    "loader": {
+      "batch_size": 2,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": 0.004,
+      "total_steps": 5000,
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 5000,
+      "log_every_n_steps": 50,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 1000,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 1
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "stage2-10k-weighted-9034248",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2/stage2-10k-weighted-9034248/hparams.yaml"
+  },
+  "9035149": {
+    "data": {
+      "dataset": "carla_manifest",
+      "num_classes": 1,
+      "version": "v1.0-trainval",
+      "dataset_dir": "datasets/multitask_10k_v1/train",
+      "labels_dir": "datasets/multitask_10k_v1/train",
+      "cameras": [
+        [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      ],
+      "label_indices": null,
+      "pitch_adjust": 0,
+      "noadjust": false,
+      "multi": "none",
+      "random_angle": false,
+      "bev": {
+        "h": 200,
+        "w": 200,
+        "h_meters": 100.0,
+        "w_meters": 100.0,
+        "offset": 0.0
+      },
+      "augment": "none",
+      "image": {
+        "h": 224,
+        "w": 400,
+        "top_crop": 46
+      },
+      "val_dir": "datasets/multitask_10k_v1/val",
+      "test_dir": null,
+      "expected_task": "ec518_diser_six_v1",
+      "load_multitask_targets": true,
+      "require_complete": false,
+      "expected_train_samples": 10000,
+      "expected_val_samples": 100,
+      "expected_test_samples": null
+    },
+    "model": {
+      "_target_": "av_rig_design.perception.cvt.build_multitask_from_stage1",
+      "checkpoint_path": "outputs/stage1/20261128_004205_vehicle-10k-scratch/validation_9019446/best.ckpt"
+    },
+    "loader": {
+      "batch_size": 2,
+      "num_workers": 4,
+      "pin_memory": true,
+      "prefetch_factor": 4
+    },
+    "optimizer": {
+      "lr": 0.004,
+      "weight_decay": 1e-07
+    },
+    "scheduler": {
+      "div_factor": 10,
+      "pct_start": 0.3,
+      "final_div_factor": 10,
+      "max_lr": 0.004,
+      "total_steps": 25000,
+      "cycle_momentum": false
+    },
+    "trainer": {
+      "max_steps": 25000,
+      "log_every_n_steps": 1,
+      "gpus": 1,
+      "precision": 32,
+      "limit_train_batches": 1.0,
+      "limit_val_batches": 1.0,
+      "check_val_every_n_epoch": 1,
+      "val_check_interval": 1000,
+      "num_sanity_val_steps": 0,
+      "gradient_clip_val": 5.0,
+      "sync_batchnorm": false,
+      "max_epochs": 5
+    },
+    "loss": {
+      "_target_": "av_rig_design.perception.losses.MultiTaskLoss",
+      "vehicle_weight": 1.0,
+      "lane_weight": 0.01,
+      "signal_weight": 0.001
+    },
+    "metrics": {
+      "vehicle_iou": {
+        "_target_": "cross_view_transformer.metrics.IoUMetric",
+        "label_indices": null
+      },
+      "lane_iou": {
+        "_target_": "cross_view_transformer.metrics.MaskedLaneIoU"
+      },
+      "signal": {
+        "_target_": "cross_view_transformer.metrics.EligibleSignalAccuracy"
+      }
+    },
+    "experiment": {
+      "uuid": "stage2-10k-5epochs-9035149",
+      "seed": 2022,
+      "project": "ec518_stage2_10k_weighted_5epochs",
+      "resume_checkpoint": null
+    },
+    "source": "outputs/stage2/stage2-10k-5epochs-9035149/hparams.yaml"
+  }
+}

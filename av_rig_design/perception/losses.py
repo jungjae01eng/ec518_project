@@ -6,6 +6,26 @@ import torch.nn.functional as F
 from cross_view_transformer.losses import SigmoidFocalLoss
 
 
+def _lane_losses(focal, predictions, targets):
+    # Average known lane cells within each sample; unknown cells contribute zero.
+    lane_valid = targets['lane_valid'].bool()
+    valid_lane_counts = lane_valid.flatten(1).sum(1)
+    lane_pixel_losses = focal(predictions['lane'], targets['lane_bev'].float())
+    lane_losses = (lane_pixel_losses * lane_valid).flatten(1).sum(1) / valid_lane_counts.clamp_min(1)
+    return lane_losses, valid_lane_counts
+
+
+class MaskedLaneLoss(SigmoidFocalLoss):
+    """Average focal loss over known lane cells and then over supervised scenes."""
+
+    def __init__(self):
+        super().__init__(alpha=-1., gamma=2., reduction='none')
+
+    def forward(self, predictions, batch):
+        losses, counts = _lane_losses(super().forward, predictions, batch)
+        return losses.sum() / (counts > 0).sum().clamp_min(1)
+
+
 def multitask_loss(predictions, targets):
     """Return the sum of three task means and unreduced per-sample losses.
 
@@ -18,11 +38,7 @@ def multitask_loss(predictions, targets):
     # Vehicles have a full-grid target, so every cell contributes to each sample.
     vehicle_losses = focal(predictions['bev'], targets['vehicle_bev'].float()).flatten(1).mean(1)
 
-    # Average known lane cells within each sample; unknown cells contribute zero.
-    lane_valid = targets['lane_valid'].bool()
-    valid_lane_counts = lane_valid.flatten(1).sum(1)
-    lane_pixel_losses = focal(predictions['lane'], targets['lane_bev'].float())
-    lane_losses = (lane_pixel_losses * lane_valid).flatten(1).sum(1) / valid_lane_counts.clamp_min(1)
+    lane_losses, valid_lane_counts = _lane_losses(focal, predictions, targets)
 
     # Ignore ineligible signal labels, while keeping eligible off-screen cases.
     signal_eligible = targets['signal_eligible'].bool()

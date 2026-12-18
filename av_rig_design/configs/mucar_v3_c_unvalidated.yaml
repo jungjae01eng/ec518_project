@@ -1,0 +1,84 @@
+# Preparation template only; runner refuses this profile. Coefficients provisional.
+budget:
+  final_adaptation_updates: null
+  search_timesteps: 5004
+canonical_annotations: null
+checkpoints:
+  analysis_interval: 108
+environment:
+  cam_threshold: 0.5
+  episode_len: 6
+  objective: vehicle
+  reward_weights:
+    vehicle: 1.0
+    lane: 0.0
+    signal: 0.0
+  single_cam: false
+  supervision: multitask
+  transition_protocol: mucar_v3_fresh_v1
+  updates_per_case: 1
+evaluation_threshold: 0.4
+experiment: C
+perception:
+  architecture: MultiTaskPerception
+  common_checkpoint: null
+  loss_coefficients:
+    vehicle: 1.0
+    lane: 1.0
+    signal: 1.0
+ppo:
+  batch_size: 6
+  clip_range: 0.2
+  gae_lambda: 0.95
+  gamma: 0.99
+  learning_rate: 0.0003
+  n_epochs: 10
+  n_steps: 18
+  seed: 2022
+protocol: mucar_v3_fresh_v1
+references:
+  fixed_rig:
+  - - 1.72200568478
+    - -0.00475453292289
+    - 1.49491291905
+    - 0.0
+    - 0.0
+    - 64.5614792846793
+  - - -1.7
+    - 0.0
+    - 1.5
+    - 0.0
+    - 180.0
+    - 85.0
+  - - 1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 60.0
+    - 85.0
+  - - 1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -60.0
+    - 85.0
+  - - -1.7
+    - 0.8
+    - 1.5
+    - 0.0
+    - 120.0
+    - 85.0
+  - - -1.7
+    - -0.8
+    - 1.5
+    - 0.0
+    - -120.0
+    - 85.0
+  random_count: 3
+  seed: 20261115
+version: 1
+admission_status: blocked_unvalidated_multitask
+required_before_admission:
+- Verified fresh lane-marking and governing-signal targets
+- Common multitask initializer
+- Matched PM task losses and budget for C/D

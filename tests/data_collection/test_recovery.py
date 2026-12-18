@@ -1,4 +1,4 @@
-"""Offline collection checks with temporary files and disconnected processes."""
+"""Test bounded retries after native failures and preserve committed scene identities."""
 
 from copy import deepcopy
 import json

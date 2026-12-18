@@ -799,7 +799,8 @@ def _capture_dataset_frame(world, plan, cameras, teachers, auxiliary, iteration,
 
 def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, signal_state,
                            lane_negative_valid=None, cleanup_record=None, frame_observer=None,
-                           recorded_npcs=None, sensor_receive_timeout=None, sensor_diagnostics=None):
+                           recorded_npcs=None, sensor_receive_timeout=None, sensor_diagnostics=None,
+                           native_vehicle_lane=False):
     """Capture one static scene/rig with current vehicle, paint and signal labels.
 
     This is EC518 research data. It does not reproduce DISeR's moving traffic.
@@ -952,7 +953,17 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
         # New maps have no inherited paint review: unreviewed negatives stay unknown.
         teacher['lane_negative_valid'] = (np.zeros((200, 200), bool) if lane_negative_valid is None
                                            else np.asarray(lane_negative_valid, bool))
-        lane, valid, paint = build_lane_bev(teacher, ego_to_world, plan['bev'])
+        if native_vehicle_lane:
+            # New PPO development uses the same NPC-only/native teacher definition
+            # as broad-road TRAIN, while preserving these fixed replay arrangements.
+            from av_rig_design.data_collection.diser_annotations import strict_lane_from_teacher
+            teacher.update(road_tag=int(carla.CityObjectLabel.Roads),
+                nonpaint_ground_tags=dict(Sidewalk=int(carla.CityObjectLabel.Sidewalks),
+                                          Terrain=int(carla.CityObjectLabel.Terrain)))
+            boxes = npc_boxes
+            lane, valid, paint = strict_lane_from_teacher(teacher, ego_to_world, frame)
+        else:
+            lane, valid, paint = build_lane_bev(teacher, ego_to_world, plan['bev'])
         boxes_world = []
         if governing is not None:
             boxes_world = [[[point.x, point.y, point.z] for point in box.get_world_vertices(carla.Transform())]
@@ -991,6 +1002,9 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
             teacher_ground_z=teacher['ground_z'], roadline_tag=teacher['roadline_tag'],
             road_semantic_tag=int(carla.CityObjectLabel.Roads),
             teacher_depth_convention=cfg['depth_convention'], max_ground_error_m=cfg['max_ground_error_m'])
+        if native_vehicle_lane:
+            metadata.update(vehicle_label_scope='npc_only',
+                native_ground_tags=teacher['nonpaint_ground_tags'], native_lane_evidence=paint)
         # Live optimization may need extra matched-scene evidence before cleanup.
         # The existing collector supplies no observer and follows its original path.
         observation = observe_dataset_frame(world, snapshot, frame_observer)
@@ -1000,7 +1014,9 @@ def capture_dataset_sample(client, plan, catalog, approach, rig, scene_seed, sig
             metadata['frame_observation'] = observation
         result = dict(image=np.asarray(rgb, np.uint8).transpose(0, 3, 1, 2),
             intrinsics=intrinsics.astype(np.float32), extrinsics=extrinsics.astype(np.float32),
-            bev=build_vehicle_bev(boxes, plan['bev'])[0], lane_bev=lane[0], lane_valid=valid[0],
+            bev=build_vehicle_bev(boxes, plan['bev'])[0],
+            lane_bev=lane if native_vehicle_lane else lane[0],
+            lane_valid=valid if native_vehicle_lane else valid[0],
             signal_state=np.array(signal_state if governing is not None else -1, np.int64),
             signal_eligible=np.array(governing is not None, bool),
             camera_world_poses_carla=np.asarray(metadata['camera_world_poses_carla']),

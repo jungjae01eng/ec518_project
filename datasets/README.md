@@ -1,130 +1,78 @@
-# Datasets
+# Datasets and experiment inputs
 
-One sample is one synchronized scene and its complete rig of **1–6 RGB images**. Sample counts and image counts differ. Dataset payloads are local or downloaded; this guide and the linked release cards are versioned with the source.
+A sample describes a synchronized scene and its complete camera rig. Dataset payloads, pretrained models and CARLA development layouts are distributed separately from Git. Obtain the original samples and manifests from the project owners for exact reproduction. No public release of these inputs is assumed.
 
-## Available data
+## Stage 1 data
 
-The date prefix identifies the collection or subset. The count in the name refers to TRAIN records. `diser` identifies vehicle-only pretraining data. `multitask` identifies vehicle BEV, lane markings and governing-signal annotations.
+The [B+C reader](../av_rig_design/cross_view_transformers/cross_view_transformer/data/stage1_bc.py) checks native format v3, map, acquisition protocol, split status, sample IDs, scene seeds, manifest bytes and payload hashes. Keep the original trial directories and their relative paths. B and C are separate roots.
 
-| Name under `datasets/` | TRAIN / VAL / TEST | Purpose |
-| --- | --- | --- |
-| `20261114_diser_pretrain_25k` | 25,000 / 1,000 / — | [Vehicle-only baseline](../docs/datasets/diser_carla_vehicles.md) with 1–6 cameras. |
-| `20261115_diser_pretrain_10k` | 10,000 / 1,000 / — | Selected vehicle records. The manifests reference files in the 25k vehicle dataset. |
-| `20261115_multitask_pretrain_25k` | 25,000 / 1,500 / 1,500 | Completed three-task dataset with 1–6 cameras and held-out TEST. |
-| `20261115_multitask_pretrain_10_pilot` | 10 / — / — | Second pilot with 10 synchronized records and 35 rig RGB images. Records 0, 1, 2 and 9 supply evidence for the TRAIN lane review. |
-| `20261121_multitask_pretrain_25k_v2` | 25,000 TRAIN target / 1,500 optional VAL / — | One six-camera record per independently seeded trajectory. The [desktop launcher](../docs/diser_six_collection.md) collects TRAIN. |
-| `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | 3,653 / 1,500 / 1,500 | [Frozen three-task release preview](../docs/datasets/ec518_carla_multitask_preview.md). |
+| Relative to `datasets/` | Records | Manifest SHA-256 |
+| --- | ---: | --- |
+| `20261121_multitask_pretrain_25k_v2/train` | 25,000 | `2b9ae1821ce1a72aa04ec03b3512eb9ddc2f2c0386845947d862a2e9e1fe431e` |
+| `20261205_multitask_pretrain_5k_v2/train` | 5,000 | `1302233fcdf40b330ded6011acd85aabbcc44894b1c0df83fe5956970832f2f0` |
+| `20261121_multitask_pretrain_25k_v2/val` | 1,189 | `d4858cf65c287c81fa04a6a05c6e310eb36135ce8370c418b2b05d9130b4f42f` |
 
-The completed vehicle and variable-camera three-task datasets use Town03_Opt for TRAIN and Town05_Opt for VAL. The latter uses Town04_Opt for TEST. Prepared upload views retain their publication names under `huggingface_prepared/`.
+B and C contribute 30,000 Town03_Opt scenes and 180,000 stored RGB views. Each trajectory has a six-camera rig. The sampler chooses one through six views per physical batch, applying the same subset to RGB and both calibration arrays. Subsets leave the scene targets unchanged. The 1,189 Town05_Opt validation records use fixed subsets for each count. They are development data.
 
-The retired six-camera catalog run contained 500 records from 50 trajectories. Its preserved diagnostic reports and the separate randomized ten-frame pilot are documented in the [six-camera guide](../docs/diser_six_collection.md#previous-protocols).
+Prepare the validation reference once, from the repository root with the [environment](../README.md) active. Use a new destination. The function checks the original manifest and all 1,189 payloads before writing a copy of the manifest and a `frozen.json` receipt.
 
-Use the physical directory `datasets/20261115_multitask_pretrain_25k/` for training and collection status. Native Stage 1/2 resume recognizes the original `ec518_multitask_20261115` directory in older checkpoints after verifying the TRAIN, VAL and TEST manifest hashes. Subsequent resumes of those runs retain the recorded contract.
+```bash
+export B="$PWD/datasets/20261121_multitask_pretrain_25k_v2"
+export C="$PWD/datasets/20261205_multitask_pretrain_5k_v2"
+export VAL="$PWD/datasets/val1189"
+python -B - "$B/val" "$VAL" <<'PY'
+import sys
+from av_rig_design.cross_view_transformers.cross_view_transformer.data.stage1_bc import create_validation_snapshot
+create_validation_snapshot(*sys.argv[1:])
+PY
+```
 
-The 10k subset manifests point directly into `20261114_diser_pretrain_25k`, recorded as `diser_carla_pretrain_20261114_verified` in older runs. The original manifests and selection config are in the subset's `provenance/original-paths/` directory. Its `index.json` records both sets of hashes and how to locate each original sample.
+The receipt references B VAL by absolute path. Keep that split unchanged, including its `collecting` status and original target of 1,500. Recreate the reference at a new location after moving data. Training checkpoints also bind dataset identity and resolved paths, so moving a run may prevent strict continuation. The [Stage 1 command](../README.md#running-the-pipeline) takes `--b-root "$B/train" --c-root "$C/train" --val-root "$VAL"`.
 
-Two older records use retired directory names. For the archived vehicle run, set `DISER_DATA_ROOT="$PWD/datasets/20261115_diser_pretrain_10k"` in place of `diser_carla_pretrain_10k_seed20261115`. To open the four sample NPZs and four teacher RGBs cited by the frozen TRAIN lane review, substitute `20261115_multitask_pretrain_10_pilot` for `ec518_multitask_20261115_pilot_v2` in the recorded paths. Each file retains its recorded SHA-256.
+For acquisition from scratch, follow the [source-pinned collection guide](../README.md#1-collect-and-prepare-data). New CARLA renders may have different hashes and cannot silently replace the admitted B+C inputs.
 
-The original pilot and pilots v3–v5 were retired after their development checks were superseded. Ten original v4/v5 metadata files, their path/hash index and a short explanation are retained locally under `outputs/archive/provenance/multitask_pilot_validation/`. Those archived manifests describe retired captures; they cannot load samples or resume collection.
+## Online PPO data
 
-The variable-camera Stage 1/2 production profiles require all 25,000 TRAIN, 1,500 VAL and 1,500 TEST records. Use `20261115_multitask_pretrain_25k` for these profiles. The vehicle-only baseline and fixed-six reconstruction have separate training configurations.
+The final [DISeR-aligned scene profile](../av_rig_design/configs/mucar_v3_diser_vehicle_lane_scene.yaml) draws fresh Town03_Opt TRAIN scenes. It uses four frozen Town05_Opt layouts for separate development probes and reserves Town04_Opt for TEST. Retain the original development-bank `manifest.json`, `complete.json` and all four referenced NPZ files for matched replay. A newly generated bank has its own identity. The online provider checks the source inventory, layout geometry, target hashes and capture evidence. See [simulation](../av_rig_design/simulation/README.md) for the scoring contract.
 
-## Structure and labels
+The earlier vehicle-only V3 protocol used a different pretraining checkpoint, nine development layouts and reserved Town01_Opt. Those assets do not match the two-task runs.
 
-Each available split has `manifest.json` and NPZ samples. Always follow each manifest row's `path`: raw collections and sharded publication views can use different layouts. Load NPZ with `allow_pickle=False`.
+## Sample format
 
-| Fields | Meaning |
+Each split has a `manifest.json`. Resolve each row's `path` relative to its split. Verify the SHA-256 digest and load NPZ files with `allow_pickle=False`. The native loader scales RGB to float32 in [0, 1] before CVT normalization.
+
+| Key | Contents |
 | --- | --- |
-| `image` | RGB uint8 `[N,3,224,400]` |
-| `intrinsics`, `extrinsics` | Per-camera calibration, `[N,3,3]` and `[N,4,4]` |
-| `bev` | Vehicle mask `[1,200,200]` |
-| `lane_bev`, `lane_valid` | Three-task painted lane markings and known-cell mask |
-| `signal_state`, `signal_eligible` | Three-task red=0/yellow=1/green=2, absent=-1, and supervision validity |
-| Frame IDs, poses, `metadata_json` | Synchronization, label evidence and collection provenance |
+| `image` | RGB uint8 of shape `[N, 3, 224, 400]` |
+| `intrinsics`, `extrinsics` | Per-view calibration of shape `[N, 3, 3]` and `[N, 4, 4]` |
+| `bev` | Vehicle foreground on a 200 × 200 grid spanning 100 × 100 metres |
+| `lane_bev`, `lane_valid` | Painted lane markings and known cells on the same grid |
+| `signal_state`, `signal_eligible` | Red 0, yellow 1, green 2, or an ineligible target. Visibility is recorded separately. |
+| Frame IDs, poses, `metadata_json` | Synchronization, geometry and annotation provenance |
 
-BEV grids cover 100 × 100 m at 0.5 m/cell, with ego-forward up and ego-right right. Vehicle-only labels cover spawned NPCs. The variable-camera three-task dataset also labels static map vehicle components and excludes ego. Lane markings are painted lines; unknown cells are masked. Confirmed signal absence is ineligible; valid governing signals remain supervised when invisible or visibility is unknown.
+B+C vehicle targets exclude ego and static map vehicles. Camera coverage never changes these targets. Teacher images, simulator state and annotations are excluded from prediction inputs.
 
-PM prediction inputs are **RGB and calibration only**. Boxes, semantic/depth annotation images, actor/map identities and signal metadata are supervision or verification data. The manifest-backed loader scales RGB to float32 `[0,1]` once; CVT applies its normalization. Variable camera counts currently require batch size one.
+## Other cohorts
 
-## Collect, resume and verify
+These historically distinct records explain the earlier [experiment archive](../outputs/README.md). Never add an overlapping prefix to B+C.
 
-Use the [six-camera guide](../docs/diser_six_collection.md) for the one-record-per-trajectory pretraining collection. The [variable-camera collection guide](../av_rig_design/data_collection/README.md) covers the 1–6 camera cohort. The [main README](../README.md#iii-collect-the-three-task-dataset) provides the environment, ports and options.
+| Directory or release | Scope |
+| --- | --- |
+| `20261115_multitask_pretrain_25k` (A) | [Variable-camera collection](../av_rig_design/data_collection/README.md) with 25,000 TRAIN, 1,500 VAL and 1,500 TEST scenes. Includes static vehicles and governing-signal labels. Used by the earlier three-task Stage 1/2 workflow. |
+| `20261115_multitask_pretrain_10_pilot` | TRAIN review evidence from records 0, 1, 2 and 9. The four NPZs and four teacher RGBs use the older root name `ec518_multitask_20261115_pilot_v2` in the [review metadata](../av_rig_design/configs/multitask_reference/README.md). |
+| `multitask_10k_v1` | The first 10,000 B TRAIN records and a separate 100-scene VAL subset. [Split fingerprints](../outputs/mucar_v2/scc-job-9120376/provenance.json) |
+| `20261114_diser_pretrain_25k`, `20261115_diser_pretrain_10k` | Vehicle-only release and its 10k selection, whose manifests reference the parent payloads. |
+| `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | Frozen A preview with 3,653 TRAIN scenes. |
 
-Resume from the original raw dataset root, never a prepared release or download. Existing sample bytes, deterministic identities and recovery counters must remain intact. Status is read-only. Stop collection before verifying. The variable-camera verifier writes reports and returns a nonzero exit for a valid partial dataset. The six-camera verifier can check a partial split against its published trial receipts.
+## Preparing a release of dataset A
 
-## Load a sample
-
-Set `DATASET_ROOT` to the raw or downloaded dataset root. This representative check validates one manifest checksum before reading its arrays; it is not a full-dataset verification.
-
-```bash
-export DATASET_ROOT="$PWD/datasets/20261115_multitask_pretrain_25k"
-python - <<'PYLOAD'
-import hashlib, json, os
-from pathlib import Path
-import numpy as np
-split = Path(os.environ['DATASET_ROOT']) / 'train'
-row = json.loads((split / 'manifest.json').read_text())['samples'][0]
-path = split / row['path']
-assert hashlib.sha256(path.read_bytes()).hexdigest() == row['sha256']
-with np.load(path, allow_pickle=False) as sample:
-    print(row['sample_id'], sample['image'].shape, sample['bev'].shape)
-PYLOAD
-```
-
-See the [Stage 1/2 commands](../README.md#iv-train-the-perception-model) for manifest-backed training. Detailed schemas and version-specific verification evidence remain in the release cards.
-
-## Prepare and publish a release
-
-Keep each snapshot immutable. The existing prepared vehicle and preview trees are `datasets/huggingface_prepared/diser_carla_vehicles_20261115/` and `datasets/huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115/`.
-
-For a new snapshot, write a **new reviewed card matching its exact counts, version and evidence**. The release utility copies and hashes the supplied card; it does not validate its prose against the manifests. Do not reuse the frozen 3,653-sample card for a 5,153-sample or completed release.
-
-With collection stopped, choose a new output and matching card:
+Stop collection and prepare a reviewed dataset card matching the exact snapshot. Choose a new output on the same filesystem. The [release utility](../av_rig_design/data_collection/release.py) preserves original manifests and rewrites publication paths. It hashes the card but cannot check its prose. Inspect the card and metadata for private paths and redistribution rights before sharing.
 
 ```bash
-DATASET="$PWD/datasets/my_multitask_dataset"
-RELEASE="$PWD/datasets/huggingface_prepared/my_release_v1"
-CARD="/absolute/path/to/reviewed-matching-card.md"
 python -B -m av_rig_design.data_collection.release \
-  --source "$DATASET" --output "$RELEASE" --card "$CARD" --snapshot-label my-release-v1
+  --source "$PWD/datasets/20261115_multitask_pretrain_25k" \
+  --output "$PWD/datasets/huggingface_prepared/my_release_v1" \
+  --card "${CARD:?Set CARD to the reviewed Markdown card}" --snapshot-label my-release-v1
 ```
 
-Preparation refuses unsafe recovery state, an active writer, occupied output or invalid payloads. Use repeatable `--evidence <report.json>` for additional verification reports. It preserves NPZ bytes and original manifests, rewrites only publication paths, and records hashes in `release.json`.
-
-Prepared NPZs are hardlinks: **never edit or chmod them**, since they share the originals' inodes. Preparation requires a shared filesystem for hardlinks. Releases are loading/upload views, not collection recovery roots.
-
-Upload manually using an authenticated `hf` CLI in a separate upload environment. Keep initial sharing private while redistribution review is pending; no public dataset license is assigned by these cards. Choose the repository, then pin the uploaded commit when downloading. See the [official CLI instructions](https://huggingface.co/docs/huggingface_hub/guides/cli).
-
-```bash
-REPO=YOUR_ACCOUNT/YOUR_DATASET
-hf repos create "$REPO" --repo-type dataset --private
-hf upload "$REPO" "$RELEASE" --repo-type dataset
-hf download "$REPO" --repo-type dataset --revision YOUR_COMMIT --local-dir /YOUR/FRESH/DOWNLOAD
-```
-
-Verify the fresh download against `release.json`, including payloads, original/published manifests, copied provenance and the card:
-
-```bash
-export RELEASE_ROOT=/YOUR/FRESH/DOWNLOAD
-python - <<'PYVERIFY'
-import hashlib, json, os
-from pathlib import Path
-root = Path(os.environ['RELEASE_ROOT'])
-release = json.loads((root / 'release.json').read_text())
-def digest(path):
-    value = hashlib.sha256()
-    with path.open('rb') as stream:
-        for block in iter(lambda: stream.read(4 * 1024 * 1024), b''):
-            value.update(block)
-    return value.hexdigest()
-for row in release['samples'] + release['metadata']:
-    assert digest(root / row['published_path']) == row['sha256'], row['published_path']
-for split, row in release['manifests'].items():
-    assert digest(root / row['published_path']) == row['published_sha256']
-    assert digest(root / 'provenance/original_manifests' / (split + '.json')) == row['original_sha256']
-assert digest(root / 'README.md') == release['card_sha256']
-print('PASS:', release['total_samples'], 'samples')
-PYVERIFY
-```
-
-Also load representative downloaded samples before claiming remote integrity. Upload/download verification has not been performed by this documentation cleanup. NPZ is retained for training compatibility; automatic Dataset Viewer support is not promised.
+Check samples, metadata, both sets of manifests and the card against `release.json` after any transfer. Hardlinked payloads share inodes with the originals. Keep them read-only and use the original collection root for recovery.

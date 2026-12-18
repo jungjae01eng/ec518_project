@@ -1,0 +1,34 @@
+{
+  "job_id": 9143720,
+  "recovery_preflight_job_id": 9143458,
+  "source_commit": "357b944212c87bc64db3414c4f7eb1f21f49b30f",
+  "input_sha256": {
+    "panels": "de37a124708c28d8a59ee5559f3357ab692918a8f0e809122c3daa60114a4e3d",
+    "perception_checkpoint": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676",
+    "policy_initializer": "6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676"
+  },
+  "final_segment_receipt": {
+    "status": "completed_bounded_run",
+    "initial_timesteps": 36,
+    "timesteps": 5004,
+    "pm_optimizer_steps": 29526,
+    "ppo_optimization_epochs": 2780,
+    "rollouts": 276,
+    "analyses": 47,
+    "latest_checkpoint": "outputs/archive/scc/scc-job-9143720/full5004-replayfix1/checkpoint-00005004",
+    "checkpoint_integrity_verified": true,
+    "train_sample_size": 6,
+    "distinct_train_targets_used": 60,
+    "search_capture_queries_this_segment": 44028,
+    "search_capture_queries_cumulative": 44289,
+    "periodic_reference_capture_queries_this_segment": 846,
+    "limitations": "Finite matched-scene bank, not dynamic DISeR resampling; design-validation is selection data."
+  },
+  "all_segments": {
+    "decisions": 5004,
+    "episodes": 834,
+    "rollouts": 278,
+    "retained_analyses": 49,
+    "paired_bundles": 51
+  }
+}

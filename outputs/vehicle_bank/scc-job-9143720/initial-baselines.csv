@@ -1,0 +1,5 @@
+panel,rig,scenes,vehicle_iou,threshold,tp,fp,fn,known_cells
+train,fixed_one,6,0.04851228978007762,0.4,225,289,4124,240000
+train,fixed_six,6,0.19176987614862165,0.4,960,657,3389,240000
+design_validation,fixed_one,3,0.0673076923076923,0.4,168,121,2207,120000
+design_validation,fixed_six,3,0.1448199034533977,0.4,390,318,1985,120000

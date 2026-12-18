@@ -1,4 +1,4 @@
-"""Disposable exact-field fixtures for the launcher's saved-label prefix QA."""
+"""Check saved signal, visibility and lane evidence used in collection prefix reviews."""
 
 import copy
 import json

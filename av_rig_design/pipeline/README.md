@@ -1,106 +1,82 @@
-# Pipeline
+# Camera optimization pipeline
 
-## Purpose
+[experiment.py](experiment.py) loads a profile, checks the inputs and dispatches the selected operation. [environment.py](environment.py) applies camera actions and coordinates perception updates. [fresh_experiment.py](fresh_experiment.py) owns the MuCaR V3 settings, online loop, development evaluation and recovery. Run commands from the repository root after [environment setup](../../README.md#environment-setup).
 
-Connect camera decisions, CARLA capture, perception fitting and PPO execution. The shared runner keeps TRAIN fitting separate from design-validation rewards and reserves TEST for the final comparison.
+## MuCaR V3 fresh-scene protocol
 
-## Architecture
+The reported `diser_aligned_vehicle_lane_v1` comparison crosses two Stage 1 initializers with two camera rewards. The perception model (PM) and the policy's separate encoder both load the same completed Stage 1 checkpoint. Online supervision always weights vehicle and lane losses 1.0 and 1.0. Traffic-signal supervision and reward are disabled.
 
-<!-- BEGIN EC518 ARCHITECTURE -->
-```mermaid
-%% Canonical README diagram. Run python docs/update_architecture.py --write after editing.
-flowchart TB
-    SIM["CARLA scenes and labels"]
-    DATA["Dataset collection<br/>saved TRAIN / VAL / TEST"]
-    STAGES["Supervised training<br/>Stage 1 vehicle CVT → Stage 2 three-task PM"]
-    PM["PM inference<br/>RGB + calibration → vehicle / lane / signal"]
-    CD["Camera Designer<br/>camera rig actions"]
-    LOOP["Shared execution<br/>separate DV then TRAIN captures"]
-    SCORE["Frozen DV scoring<br/>vehicle / signal / joint reward"]
-    FIT["TRAIN-only PM updates<br/>all three supervised losses"]
-    PPO["PPO policy updates<br/>after a completed rollout"]
-    EVAL["Held-fixed DV comparisons<br/>fixed / random / supplied rigs"]
-    FINAL["Common-initializer adaptation → TEST<br/>pending research workflow"]
+| Stage 1 loss weights | Vehicle IoU reward | Mean vehicle and masked lane IoU reward |
+| --- | --- | --- |
+| 70/30 (1.4, 0.6) | [Vehicle](../configs/mucar_v3_diser_vehicle_lane_vehicle_reward.yaml) | [Joint](../configs/mucar_v3_diser_vehicle_lane_joint_reward.yaml) |
+| 90/10 (1.8, 0.2) | [Vehicle](../configs/mucar_v3_diser_vehicle_lane_vehicle_reward_90_10.yaml) | [Joint](../configs/mucar_v3_diser_vehicle_lane_joint_reward_90_10.yaml) |
 
-    SIM --> DATA
-    DATA -->|TRAIN only| STAGES
-    STAGES -->|initial weights| PM
-    CD -->|rig| LOOP
-    LOOP -->|apply rig and capture| SIM
-    SIM -->|RGB, calibration and separate targets| LOOP
-    LOOP -->|DV RGB and calibration| PM
-    PM -->|DV predictions| SCORE
-    LOOP -->|DV targets| SCORE
-    SCORE -->|reward, then fit| FIT
-    LOOP -->|TRAIN inputs and targets| FIT
-    FIT -->|updated PM weights| PM
-    FIT -->|rewarded transitions| PPO
-    PPO -->|updated policy| CD
-    LOOP -->|next DV RGB + calibration| CD
-    PM -->|frozen predictions| EVAL
-    EVAL -. selected rig .-> FINAL
-    STAGES -. common initializer .-> FINAL
-    DATA -. held-out TEST .-> FINAL
+The YAML headers retain their original pre-run status for source verification. See the [recorded outcomes](../../outputs/mucar_v3/README.md) for completed runs.
 
-    classDef default fill:#edf0f3,stroke:#8a929b,color:#35404c
-    classDef focus fill:#173e68,stroke:#0d2947,color:#ffffff
-    classDef pending fill:#edf0f3,stroke:#8a929b,color:#35404c,stroke-dasharray:5 4
-    class FINAL pending
-    class LOOP focus
-```
-<!-- END EC518 ARCHITECTURE -->
+Each episode has six [camera decisions](../camera_design/README.md). An empty rig receives zero reward and triggers no capture or PM update. Otherwise, the runner captures a fresh Town03_Opt TRAIN scene, evaluates the current PM before fitting, then updates twice over the last six nonempty observations. Development (DEV) uses a separate bank of four Town05_Opt layouts. It supplies neither reward nor training data.
 
-## Files
+### Required external inputs
 
-| File | Responsibility |
-| --- | --- |
-| [environment.py](environment.py) | Shared Gym steps, split contracts and environment state |
-| [experiment.py](experiment.py) | A/B profile checks, CPU admission, bounded execution and paired resume |
-| [vehicle_baseline.py](vehicle_baseline.py) | Separate vehicle-only DISeR entry point and legacy modes |
+- Keep each Stage 1 run's `completion.json`, `validation-step-00075000.json` and `checkpoint-00075000/{training.pt,checkpoint.json}` together. The [donor loader](../perception/stage1_donor.py) checks the original training source, dataset, architecture, progress and validation evidence. Both published donors use the same [52-file training manifest](../configs/mucar_stage1_bc30k_70_30_source.json).
+- The published 70/30 and 90/10 payload SHA-256 values are `52457e5b151d69346315d5a306fd29463766dc0ac199b65845681cd22061e8ed` and `98252419ff85ebf42d4ed774f76479f034f6bed638fc9e3e27c7927ac0ec23e1`, respectively. The 90/10 loader requires the exact published payload. Newly trained weights have their own provenance and may fail these checks.
+- The policy constructor requires `$TORCH_HOME/hub/checkpoints/efficientnet-b4-6ed6700e.pth`. The [scene profile](../configs/mucar_v3_diser_vehicle_lane_scene.yaml) uses the repository calibration files and reserves ports 2070 (TRAIN), 2080 (DEV, supplied on the command line) and 8070 (Traffic Manager).
+- A DEV bank contains `manifest.json`, `complete.json` and four `layout-*.npz` files. The manifest records absolute calibration paths. For a new experiment on a different host, prepare one bank locally and reuse it across all arms. Regenerating a bank changes its identity and prevents continuation from an earlier checkpoint.
 
-## Workflow
+### Prepare and run one arm
 
-Each nonempty-rig step runs DV capture → TRAIN capture → frozen DV score and reward → TRAIN fitting with all three losses → transition.
-PPO updates after a rollout, PM state persists across episodes, and an empty rig skips capture and fitting.
-
-## Usage
-
-Run commands from the repository root after the [project setup](../../README.md). These commands only describe the shipped profiles and do not build models or contact CARLA:
+The commands below use Bash. For live operations, allocate exclusive rendering-enabled CARLA 0.9.15 worlds as described in the [root workflow](../../README.md#running-the-pipeline). Prepare DEV **once** with Town05_Opt loaded. If you already have a compatible bank, point `BANK` to its manifest and omit the capture command.
 
 ```bash
-python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_experiment_a.yaml --objective vehicle
-python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_experiment_b.yaml --objective joint
+: "${DONOR:?Set DONOR to the published 70/30 checkpoint-00075000/training.pt}"
+PROFILE=av_rig_design/configs/mucar_v3_diser_vehicle_lane_vehicle_reward.yaml
+SCENE=av_rig_design/configs/mucar_v3_diser_vehicle_lane_scene.yaml
+mkdir -p outputs/archive/runs/camera_design
+BASE=$(mktemp -d "$PWD/outputs/archive/runs/camera_design/ppo.XXXXXXXX")
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-lane-development "$BASE/dev" --scene-config "$SCENE" --validation-port 2080
+BANK="$BASE/dev/manifest.json"
 ```
 
-Both profiles accept `vehicle`, `signal`, `joint`, and a lane-only `lane` objective on known cells. A research run needs a common PM checkpoint, a search budget, and a final adaptation budget.
-
-Bounded development execution requires a separate version-1 JSON file with these required keys:
-
-| Required keys | Meaning |
-| --- | --- |
-| `version` | Integer `1` |
-| `dataset_root`, `panels` | Absolute dataset directory and panel JSON file containing nonempty `train` and `design_validation` lists |
-| `canonical_annotations` | Absolute verified annotation manifest, or `null` for strict fresh same-frame labels |
-| `perception_checkpoint`, `policy_initializer` | Absolute Stage 2 PM checkpoint and matching Stage 1 policy initializer |
-| `pm_schedule` | `max_lr`, `weight_decay`, and integer `total_steps` covering every possible TRAIN update through the stop |
-| `chunk_timesteps`, `stop_timesteps` | Whole-rollout chunk size and cumulative PPO decision stop, with the same chunk size across resume |
-| `perception_device`, `policy_device` | Explicit `cpu`, `cuda` or `cuda:N` |
-| `output` | Absolute fresh directory outside the dataset and resume bundle, including for resumed execution |
-| `resume` | Absolute completed paired checkpoint directory, or `null` |
-| `server` | `host`, `port` and `owned: true` for an exclusively allocated CARLA server outside the collection ports; optional `validation_port` selects a second exclusively allocated server |
-
-The optional top-level `sensor_receive_timeout` sets a shared sensor-receive budget in seconds after each synchronous tick. Exact frame matching remains required. See the [distributed guide](../../docs/distributed_ppo.md#bounded-waits-on-a-slow-connection) for the 120-second transport setting.
-
-See [load_run_settings](experiment.py) for the exact checks and [disposable settings fixtures](../../tests/pipeline/test_experiment.py) for examples. Input hashes, profile, PM schedule and capture protocol must agree on resume.
-
-After replacing the example path with your own JSON file, this command checks files and CPU construction without capture, fitting or run-output writes:
+Set a distinct `ARM` for every profile and use its matching donor. The stop below reproduces the common decision budget. The full profile allows 5,004 decisions. Preparing settings and admitting the run use no simulator calls. Only `--execute` starts the live training loop.
 
 ```bash
-python -B -m av_rig_design.pipeline.experiment av_rig_design/configs/shared_experiment_b.yaml --objective joint --run-settings /absolute/path/run-settings.json
+ARM="$BASE/70-vehicle"
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-settings "$ARM.json" --scene-config "$SCENE" --bank "$BANK" \
+  --checkpoint "$DONOR" --output "$ARM" --device cuda \
+  --stop-timesteps 1296 --validation-port 2080
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" --run-settings "$ARM.json"
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" --run-settings "$ARM.json" --execute
 ```
 
-Adding `--execute` runs only the declared chunks against the allocated server. Each invocation writes `run.json`, `transitions.jsonl`, paired `checkpoint-*` directories and `summary.json` under its fresh output. `INCOMPLETE` marks the run until the summary and capture cleanup succeed.
+Admission prints `admitted_without_rpc`. Successful execution publishes `summary.json` with `completed_bounded_run`, a verified final checkpoint, and no `INCOMPLETE` marker. A fresh run with the same budget can produce a different trajectory because simulator rendering and optimization are stochastic.
 
-The separate vehicle-only command is `python -B -m av_rig_design.pipeline.vehicle_baseline av_rig_design/configs/vehicle_baseline_224x400.yaml`, which starts live capture and learning. Its fresh-run profile stores config, monitor, policy and optional figures together, but it is not the shared three-task runner or a held-out TEST comparison.
+### Development evaluation and recovery
 
-No final optimized-rig selection, equal-adaptation comparison or TEST result is produced by the bounded runner. See the [environment tests](../../tests/pipeline/test_environment.py), [runner tests](../../tests/pipeline/test_experiment.py) and [output conventions](../../docs/output_conventions.md).
+The runner freezes the current PM for [reference evaluation](../evaluation/README.md) at the start of every segment, every 108 decisions and at the stop. Inspect `analysis.jsonl` for DEV scores, `transitions.jsonl` for individual actions and pre-update TRAIN scores, and `rollouts.jsonl` for PPO metrics and terminal rigs.
+
+```bash
+tail -n 1 "$ARM/analysis.jsonl" | python -m json.tool
+```
+
+Every 18 decisions the runner saves `policy.zip`, `training.pt` and `checkpoint.json` **before** any scheduled DEV evaluation. A valid pair can survive a later DEV failure. Review `failure.json`, the transition ledger and checkpoint hashes before reusing such a pair. An incomplete segment cannot establish a completed comparison.
+
+To continue an accepted 1,296-decision run to 5,004 decisions, use its original settings and a fresh destination. Keep the exact training source, profile, scene and bank identities, donor, device configuration and PM schedule. CUDA checkpoints require the original number of visible CUDA devices for RNG restoration, including during `--verify-restore`.
+
+```bash
+NEXT="$ARM-to-5004"
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" \
+  --prepare-long-resume "$NEXT.json" --original-settings "$ARM.json" \
+  --resume-checkpoint "$ARM/checkpoint-00001296" \
+  --output "$NEXT" --stop-timesteps 5004
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" --run-settings "$NEXT.json" --verify-restore
+python -B -m av_rig_design.pipeline.experiment "$PROFILE" --run-settings "$NEXT.json" --execute
+```
+
+The paired state includes both optimizers, the PM scheduler, observation buffer, camera and provider state, and software random number generators. CARLA physics and rendered frames are outside the checkpoint. The 150 runner source files match revision `aec12b7` for the original 70/30 deployment and `3cd6d7c` for the 90/10 deployment. Resume each run with its matching source snapshot and original inputs. Do not edit stored hashes to make a new checkout pass.
+
+## Other protocols
+
+[vehicle_baseline.py](vehicle_baseline.py) retains the DISeR vehicle baseline. The historical three-task design uses separate design-validation and TRAIN captures. The [finite-bank results](../../outputs/vehicle_bank/README.md), historical V3 vehicle-only profile and earlier eight-anchor two-task profiles each have distinct target, acquisition and checkpoint contracts. The C/D templates remain unvalidated.
+
+The original [scheduler launcher](../../scripts/scc_mucar_v3.sh) and [continuation controller](../../scripts/scc_joint_ppo.py) bind specific deployments, settings and receipts. Both expect the original deployed profile filenames and an external source manifest. The suffixed 90/10 files above work through the direct Python CLI.

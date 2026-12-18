@@ -1,0 +1,283 @@
+# Resolved run hyperparameters, from stage1/20261118_011918_vehicle-epochs02-40/20261118_014459_launch-1262454/hparams.yaml.
+# Original SHA-256: 98a45a1d3b0e04b9fefcda79756677426889936e62017105f8b9166337abbc06
+# Angle-bracket roots replace machine-specific filesystem prefixes.
+experiment:
+  project: ec518_stage1_vehicle
+  uuid: 20261118_014459_launch-1262454
+  save_dir: <outputs>/training/stage1/20261118_011918_vehicle-epochs02-40
+  seed: 2022
+  checkpoint_interval: 0
+  log_image_interval: 500
+  checkpoint_path: <outputs>/training/stage1/20261118_011918_vehicle-epochs02-40/20261118_014459_launch-1262454/checkpoints
+  resume_checkpoint: null
+  logger: tensorboard
+  callbacks:
+  - _target_: epoch_plan.EpochCheckpoints
+    source_checkpoint: <outputs>/training/stage1/20261117_232711_nuscenes-vehicle/fresh/checkpoints/step-25000.ckpt
+  native_resume_contract:
+    version: 1
+    configuration:
+      model:
+        _target_: cross_view_transformer.model.cvt.CrossViewTransformer
+        dim_last: 64
+        outputs:
+          bev:
+          - 0
+          - 1
+          center:
+          - 1
+          - 2
+        encoder:
+          _target_: cross_view_transformer.model.encoder.Encoder
+          dim: 128
+          scale: 1.0
+          middle:
+          - 2
+          - 2
+          backbone:
+            _target_: cross_view_transformer.model.backbones.efficientnet.EfficientNetExtractor
+            model_name: efficientnet-b4
+            layer_names:
+            - reduction_2
+            - reduction_4
+            image_height: 224
+            image_width: 400
+          cross_view:
+            heads: 4
+            dim_head: 32
+            qkv_bias: true
+            skip: true
+            no_image_features: false
+            image_height: 224
+            image_width: 400
+          bev_embedding:
+            sigma: 1.0
+            bev_height: 200
+            bev_width: 200
+            h_meters: 100.0
+            w_meters: 100.0
+            offset: 0.0
+            decoder_blocks:
+            - 128
+            - 128
+            - 64
+        decoder:
+          _target_: cross_view_transformer.model.decoder.Decoder
+          dim: 128
+          blocks:
+          - 128
+          - 128
+          - 64
+          residual: true
+          factor: 2
+      loss:
+        bce_weight: 0.0
+        bce:
+          _target_: cross_view_transformer.losses.BinarySegmentationLoss
+          label_indices: null
+          gamma: 0.0
+          alpha: -1.0
+        focal_weight: 1.0
+        focal:
+          _target_: cross_view_transformer.losses.BinarySegmentationLoss
+          label_indices: null
+          gamma: 2.0
+          alpha: -1.0
+      optimizer:
+        lr: 0.004
+        weight_decay: 1.0e-07
+      scheduler:
+        div_factor: 10
+        pct_start: 0.3
+        final_div_factor: 10
+        max_lr: 0.004
+        total_steps: 975000
+        cycle_momentum: false
+      data:
+        dataset: carla_manifest
+        num_classes: 1
+        version: v1.0-trainval
+        dataset_dir: <datasets>/ec518_multitask_20261115/train
+        labels_dir: <datasets>/ec518_multitask_20261115/train
+        cameras:
+        - - 0
+          - 1
+          - 2
+          - 3
+          - 4
+          - 5
+        label_indices: null
+        pitch_adjust: 0
+        noadjust: false
+        multi: none
+        random_angle: false
+        bev:
+          h: 200
+          w: 200
+          h_meters: 100.0
+          w_meters: 100.0
+          offset: 0.0
+        augment: none
+        image:
+          h: 224
+          w: 400
+          top_crop: 46
+        val_dir: <datasets>/ec518_multitask_20261115/val
+        test_dir: <datasets>/ec518_multitask_20261115/test
+        load_multitask_targets: false
+        expected_task: ec518_multitask
+        require_complete: true
+        expected_train_samples: 25000
+        expected_val_samples: 1500
+        expected_test_samples: 1500
+      loader:
+        batch_size: 1
+        num_workers: 4
+        pin_memory: true
+        prefetch_factor: 4
+      trainer:
+        precision: 32
+        gradient_clip_val: 5.0
+        sync_batchnorm: false
+    sources:
+      kind: carla_manifest_sha256
+      manifests:
+        train: ebf223c7923c35395b5f1ac59a4ab97cf05ab0173eb0e3abe9234a22b29b96a0
+        val: ce7960a507241fb4d6faf8a87fe90c70b9246b4976d0b7a9640f47a3f1e969f3
+        test: a2d2a9744abb2a32ee2d25e8f4d5615eed1617bd7c28b4af5fbecd2fd06a163f
+loader:
+  batch_size: 1
+  num_workers: 4
+  pin_memory: true
+  prefetch_factor: 4
+optimizer:
+  lr: 0.004
+  weight_decay: 1.0e-07
+scheduler:
+  div_factor: 10
+  pct_start: 0.3
+  final_div_factor: 10
+  max_lr: 0.004
+  total_steps: 975000
+  cycle_momentum: false
+trainer:
+  max_steps: 975000
+  log_every_n_steps: 50
+  gpus: 1
+  precision: 32
+  limit_train_batches: 1.0
+  limit_val_batches: 1.0
+  check_val_every_n_epoch: 1
+  val_check_interval: 1.0
+  num_sanity_val_steps: 0
+  gradient_clip_val: 5.0
+  sync_batchnorm: false
+  max_epochs: 39
+model:
+  _target_: cross_view_transformer.model.cvt.CrossViewTransformer
+  dim_last: 64
+  outputs:
+    bev:
+    - 0
+    - 1
+    center:
+    - 1
+    - 2
+  encoder:
+    _target_: cross_view_transformer.model.encoder.Encoder
+    dim: 128
+    scale: 1.0
+    middle:
+    - 2
+    - 2
+    backbone:
+      _target_: cross_view_transformer.model.backbones.efficientnet.EfficientNetExtractor
+      model_name: efficientnet-b4
+      layer_names:
+      - reduction_2
+      - reduction_4
+      image_height: 224
+      image_width: 400
+    cross_view:
+      heads: 4
+      dim_head: 32
+      qkv_bias: true
+      skip: true
+      no_image_features: false
+      image_height: 224
+      image_width: 400
+    bev_embedding:
+      sigma: 1.0
+      bev_height: 200
+      bev_width: 200
+      h_meters: 100.0
+      w_meters: 100.0
+      offset: 0.0
+      decoder_blocks:
+      - 128
+      - 128
+      - 64
+  decoder:
+    _target_: cross_view_transformer.model.decoder.Decoder
+    dim: 128
+    blocks:
+    - 128
+    - 128
+    - 64
+    residual: true
+    factor: 2
+data:
+  dataset: carla_manifest
+  num_classes: 1
+  version: v1.0-trainval
+  dataset_dir: <datasets>/ec518_multitask_20261115/train
+  labels_dir: <datasets>/ec518_multitask_20261115/train
+  cameras:
+  - - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+  label_indices: null
+  pitch_adjust: 0
+  noadjust: false
+  multi: none
+  random_angle: false
+  bev:
+    h: 200
+    w: 200
+    h_meters: 100.0
+    w_meters: 100.0
+    offset: 0.0
+  augment: none
+  image:
+    h: 224
+    w: 400
+    top_crop: 46
+  val_dir: <datasets>/ec518_multitask_20261115/val
+  test_dir: <datasets>/ec518_multitask_20261115/test
+  load_multitask_targets: false
+  expected_task: ec518_multitask
+  require_complete: true
+  expected_train_samples: 25000
+  expected_val_samples: 1500
+  expected_test_samples: 1500
+visualization: null
+loss:
+  bce_weight: 0.0
+  bce:
+    _target_: cross_view_transformer.losses.BinarySegmentationLoss
+    label_indices: null
+    gamma: 0.0
+    alpha: -1.0
+  focal_weight: 1.0
+  focal:
+    _target_: cross_view_transformer.losses.BinarySegmentationLoss
+    label_indices: null
+    gamma: 2.0
+    alpha: -1.0
+metrics:
+  iou:
+    _target_: cross_view_transformer.metrics.IoUMetric
+    label_indices: null

@@ -1,0 +1,65 @@
+# @package _global_
+# Joint vehicle/lane Stage 1; historical vehicle-only and Stage 2 profiles stay separate.
+defaults:
+  - cvt_ec518_stage1
+  - _self_
+
+experiment:
+  protocol: vehicle_lane_stage1_25k_v1
+  project: mucar_vehicle_lane_stage1_25k
+  uuid: ${ec518_run_id:vehicle-lane-25k}
+  vehicle_initialization_checkpoint: ${oc.env:EC518_NUSCENES_CHECKPOINT}
+  checkpoint_every_epoch: true
+  callbacks:
+    - _target_: pytorch_lightning.callbacks.ModelCheckpoint
+      dirpath: ${experiment.checkpoint_path}
+      filename: recovery-{step}
+      auto_insert_metric_name: false
+      every_n_train_steps: 1000
+      save_top_k: 1
+      save_on_train_epoch_end: false
+
+model:
+  _target_: av_rig_design.perception.cvt.build_vehicle_lane_cvt
+
+data:
+  load_lane_targets: true
+  load_multitask_targets: false
+  # Held-out TEST is not opened by Stage 1 fitting or validation.
+  test_dir: null
+  expected_test_samples: null
+
+loss:
+  lane_weight: 1.0
+  lane:
+    _target_: av_rig_design.perception.losses.MaskedLaneLoss
+
+metrics:
+  lane_iou:
+    _target_: cross_view_transformer.metrics.MaskedLaneIoU
+
+loader:
+  batch_size: 1
+  num_workers: 2
+  pin_memory: true
+  prefetch_factor: 2
+
+# Conservative batch-1 starting LR: historical batch-16 maximum / 16.
+# This is a declared heuristic, not evidence that batch-1 BN equals batch-16 BN.
+optimizer:
+  lr: 0.00025
+  weight_decay: 1.0e-7
+
+trainer:
+  # Four passes = 100k scene exposures/updates, not the historical 40-epoch budget.
+  max_epochs: 4
+  max_steps: 100000
+  accumulate_grad_batches: 1
+  gpus: 1
+  precision: 32
+  sync_batchnorm: false
+  enable_progress_bar: false
+
+# Keep this full horizon when making a bounded preflight stop.
+scheduler:
+  total_steps: 100000

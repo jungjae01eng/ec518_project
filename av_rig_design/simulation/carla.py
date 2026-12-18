@@ -515,13 +515,114 @@ def _normal_frame_record(car, npcs, cameras, measurements, snapshot):
                     image_height=measurements[0]['rgb'].height)
     return boxes, np.asarray(intrinsics), np.asarray(extrinsics), metadata
 
+def _spawn_transform_record(transform):
+    """Serialize CARLA world position (meters) and rotation (degrees)."""
+    return dict(location={key: float(getattr(transform.location, key)) for key in ('x', 'y', 'z')},
+                rotation={key: float(getattr(transform.rotation, key)) for key in ('pitch', 'yaw', 'roll')})
+
+
+def _spawn_normal_ego(world, blueprint, ego_start, positions, max_attempts,
+                      clearance, register, records, initial_waypoint_index=None):
+    """Spawn with bounded historical selection and retain rejected transforms."""
+    if not np.isfinite(clearance) or clearance < 0:
+        raise ValueError('Ego spawn clearance must be finite and nonnegative')
+    last_error = None
+    for attempt in range(max_attempts):
+        if attempt == 0:
+            index, proposed = initial_waypoint_index, ego_start
+        elif initial_waypoint_index is None:
+            index, proposed = None, np.random.choice(positions)
+        else:
+            proposed = np.random.choice(positions)
+            # Preserve the original fallback draw, even for duplicate-valued poses.
+            index = next(i for i, candidate in enumerate(positions) if candidate is proposed)
+        waypoint = world.get_map().get_waypoint(proposed.location)
+        projected = waypoint.transform
+        # Copy the road transform: never accumulate height on a sampled waypoint.
+        location = carla.Transform(carla.Location(projected.location.x, projected.location.y,
+                                                  projected.location.z + clearance),
+                                   carla.Rotation(pitch=projected.rotation.pitch,
+                                                  yaw=projected.rotation.yaw, roll=projected.rotation.roll))
+        record = dict(attempt=attempt + 1, selected_waypoint_index=index,
+            blueprint=blueprint.id, clearance_m=clearance,
+            selected_transform=_spawn_transform_record(proposed),
+            projected_transform=_spawn_transform_record(projected),
+            requested_transform=_spawn_transform_record(location),
+            waypoint={key: getattr(waypoint, key, None) for key in
+                      ('road_id', 'lane_id', 'section_id', 's', 'is_junction', 'lane_width')},
+            blueprint_attributes={attribute.id: str(attribute) for attribute in blueprint})
+        records.append(record)
+        try:
+            actor = world.spawn_actor(blueprint, location)
+        except RuntimeError as error:
+            collision = 'Spawn failed because of collision at spawn position' in str(error)
+            record.update(success=False, error=str(error),
+                          failure_classification='spawn_collision' if collision else 'other_spawn_error')
+            if not collision:
+                raise
+            last_error = error
+        else:
+            actor = register(actor, 'ego')
+            # Before a world tick CARLA's actor getter can return stale zeros.
+            # Capture metadata supplies the authoritative snapshot pose later.
+            record.update(success=True, actor_id=actor.id,
+                          actual_pose_status='awaiting synchronized world snapshot')
+            return actor, location
+    raise RuntimeError(f'Ego spawn failed after bounded attempts: {last_error}')
+
+
+def _spawn_lane_teacher(world, ego_spawn, register):
+    """Add a passive B+C-style overhead teacher to the ordinary capture owner.
+
+    The fixed world pose matches the pretraining teacher. It does not tick,
+    control traffic, or depend on candidate camera geometry.
+    """
+    pose = carla.Transform(carla.Location(x=ego_spawn.location.x, y=ego_spawn.location.y,
+        z=ego_spawn.location.z + 60.), carla.Rotation(pitch=-90., yaw=ego_spawn.rotation.yaw))
+    sensors = []
+    for kind in ('rgb', 'semantic_segmentation', 'depth'):
+        blueprint = world.get_blueprint_library().find('sensor.camera.' + kind)
+        for name, value in dict(image_size_x=2048, image_size_y=2048, fov=90., sensor_tick=0.).items():
+            blueprint.set_attribute(name, str(value))
+        actor = register(world.spawn_actor(blueprint, pose), 'lane_' + kind + '_sensor')
+        frames = queue.Queue()
+        actor.listen(frames.put)
+        sensors.append((actor, frames))
+    return sensors
+
+
+def _lane_teacher_record(images, frame):
+    """Decode same-frame native semantic/depth evidence for the shared labeler."""
+    from av_rig_design.data_collection.diser_capture import _depth, _semantic
+    first = images[0]
+    if len(images) != 3 or any(image.frame != frame or not np.allclose(
+            image.transform.get_matrix(), first.transform.get_matrix(), atol=1e-6, rtol=0)
+            for image in images):
+        raise ValueError('Lane teacher modality frames or transforms differ')
+    rgb = np.frombuffer(first.raw_data, np.uint8).reshape(first.height, first.width, 4)
+    ground_names = dict(Sidewalk='Sidewalks', Terrain='Terrain')
+    focal = first.width / 2.
+    return dict(rgb=rgb[:, :, :3][:, :, ::-1].copy(), semantic=_semantic(images[1]),
+        depth_m=_depth(images[2]), intrinsics=np.array([[focal, 0., first.width / 2],
+            [0., focal, first.height / 2], [0., 0., 1.]]),
+        sensor_to_world=np.asarray(first.transform.get_matrix()), frame=frame, rgb_frame=frame,
+        semantic_frame=frame, depth_frame=frame, depth_convention='optical_z',
+        roadline_tag=int(carla.CityObjectLabel.RoadLines), road_tag=int(carla.CityObjectLabel.Roads),
+        nonpaint_ground_tags={name: int(getattr(carla.CityObjectLabel, enum))
+            for name, enum in ground_names.items() if hasattr(carla.CityObjectLabel, enum)},
+        nonpaint_ground_enum_names=ground_names,
+        missing_nonpaint_ground_enums=[enum for enum in ground_names.values()
+            if not hasattr(carla.CityObjectLabel, enum)])
+
+
 def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
                   pos_agents, pos_inits, weather_name, pref, width, height,
                   calib, current_ix, start_ix, headless, car_color_range,
                   og_color, nnpc_position_std, nnpc_yaw_std, motion_blur_strength,
                   cam_adjust, filter_occluded, skipframes, cameras, fov, tm_port, num_npcs,
                   client=None, owner_context=None, capture_record=None,
-                  timeout=30.0, warmup_frames=0, max_spawn_attempts=20, spawn_clearance=0.05):
+                  timeout=30.0, warmup_frames=0, max_spawn_attempts=20, spawn_clearance=0.05,
+                  strict_npc_setup=False, ego_spawn_clearance=None, lane_teacher=False):
     """Run the ordinary traffic capture with bounded setup and owned cleanup."""
     _load_legacy_dependencies()
     if client is None:
@@ -552,23 +653,19 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
         if car_bp.has_attribute('color'):
             car_bp.set_attribute('color', ','.join(map(str, np.random.randint(0, 256, size=3))))
         car_bp.set_attribute('role_name', 'ec518_normal_ego')
-        last_spawn_error = None
-        for attempt in range(max_spawn_attempts):
-            try:
-                proposed = ego_start if attempt == 0 else np.random.choice(pos_inits)
-                location = world.get_map().get_waypoint(proposed.location).transform
-                # The installed road mesh needs configured ground clearance in meters.
-                location.location.z += spawn_clearance
-                car = register(world.spawn_actor(car_bp, location), 'ego')
-                break
-            except RuntimeError as error:
-                last_spawn_error = error
-        else:
-            raise RuntimeError(f'Ego spawn failed after bounded attempts: {last_spawn_error}')
+        # Keep ego clearance separate from NPC acquisition settings in V3.
+        attempts = []
+        if capture_record is not None:
+            capture_record['ego_spawn_attempts'] = attempts
+        clearance = spawn_clearance if ego_spawn_clearance is None else ego_spawn_clearance
+        car, location = _spawn_normal_ego(world, car_bp, ego_start, pos_inits,
+            max_spawn_attempts, clearance, register, attempts,
+            initial_waypoint_index=(capture_record or {}).get('scene_selection', {}).get('waypoint_index'))
         car.set_autopilot(enabled=True, tm_port=tm_port)
         npcs = add_npcs(world, num_npcs, pos_agents, location, pos_inits, car_color_range,
                         og_color, nnpc_position_std, nnpc_yaw_std, tm_port,
-                        on_spawn=register, spawn_clearance=spawn_clearance)
+                        on_spawn=register, spawn_clearance=spawn_clearance,
+                        **({'strict_setup': True} if strict_npc_setup else {}))
 
         if cameras is not None:
             cameras, intrins = get_cameras(cameras, calib, fov, world, width, height, car,
@@ -576,6 +673,7 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
         else:
             cameras, intrins = get_default_cameras(calib, world, width, height, car,
                         motion_blur_strength, cam_adjust, filter_occluded, on_spawn=register)
+        teacher_sensors = _spawn_lane_teacher(world, location, register) if lane_teacher else []
         for step in range(warmup_frames + pref):
             if not headless:
                 for event in pygame.event.get():
@@ -584,6 +682,7 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
             frame = world.tick(timeout)
             img_data, depth_data, measurements = render(cameras, display, current_ix, headless,
                     filter_occluded, frame=frame, timeout=timeout, return_measurements=True)
+            teacher_images = [receive_frame(frames, frame, timeout) for _, frames in teacher_sensors]
             snapshot = world.get_snapshot()
             if snapshot.frame != frame:
                 raise RuntimeError('Another component advanced the normal capture world')
@@ -592,6 +691,24 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
                 continue
             bboxes, intrins, extrinsics, metadata = _normal_frame_record(
                 car, npcs, cameras, measurements, snapshot)
+            if capture_record is not None and capture_record.get('ego_spawn_attempts'):
+                capture_record['ego_spawn_attempts'][-1].update(
+                    actual_pose_status='synchronized snapshot', actual_frame=int(snapshot.frame),
+                    actual_transform=_spawn_transform_record(snapshot.find(car.id).get_transform()))
+            # Save captured-frame actors and nuisance state for fresh-scene provenance.
+            # Snapshot poses and boxes describe the same tick as every RGB image.
+            waypoint = world.get_map().get_waypoint(
+                snapshot.find(car.id).get_transform().location)
+            metadata.update(world_episode_id=world.id,
+                map_name=world.get_map().name.rstrip('/').split('/')[-1],
+                junction_id=int(waypoint.get_junction().id) if waypoint.is_junction else -1,
+                requested_npcs=int(num_npcs), actual_npcs=len(npcs),
+                ego_blueprint=car.type_id, weather=_scalar_attributes(world.get_weather()),
+                world_settings=_scalar_attributes(world.get_settings()),
+                npc_actors=[dict(actor_id=actor.id, blueprint=actor.type_id,
+                    world_pose_carla=np.asarray(snapshot.find(actor.id).get_transform().get_matrix()).tolist(),
+                    velocity_carla=_scalar_attributes(snapshot.find(actor.id).get_velocity()))
+                    for actor in npcs], vehicle_boxes_ego_carla=bboxes)
             visible = bboxes
             if filter_occluded and npcs:
                 keep = np.zeros(len(npcs), dtype=bool)
@@ -607,6 +724,8 @@ def scrape_single(world, car_bp, ego_start, clock, display, nnpcs,
             if capture_record is not None and len(images) == 1:
                 capture_record.update(intrinsics=intrins, extrinsics=extrinsics,
                                       metadata=metadata)
+                if lane_teacher:
+                    capture_record['lane_teacher'] = _lane_teacher_record(teacher_images, frame)
         if not images:
             raise RuntimeError('Normal capture produced no admitted frames')
         completed = True
@@ -663,6 +782,10 @@ class CarlaClient:
            max_spawn_attempts=20,
            max_rollout_attempts=1,
            spawn_clearance=0.05,
+           strict_npc_setup=False,
+           traffic_cache_dir=None,
+           ego_spawn_clearance=None,
+           lane_teacher=False,
            ):
 
         self.last_cleanup = dict(completed=False, task_actor_count=0, task_actor_ids=[],
@@ -680,6 +803,11 @@ class CarlaClient:
         self.max_spawn_attempts = int(max_spawn_attempts)
         self.max_rollout_attempts = int(max_rollout_attempts)
         self.spawn_clearance = float(spawn_clearance)
+        self.strict_npc_setup = bool(strict_npc_setup)
+        self.ego_spawn_clearance = ego_spawn_clearance
+        self.lane_teacher = bool(lane_teacher)
+        if ego_spawn_clearance is not None and (not np.isfinite(ego_spawn_clearance) or ego_spawn_clearance < 0):
+            raise ValueError('Ego spawn clearance must be finite and nonnegative')
         if (not np.isfinite(self.timeout) or self.timeout <= 0 or self.warmup_frames < 0
                 or self.max_spawn_attempts < 1 or self.max_rollout_attempts < 1
                 or not np.isfinite(self.spawn_clearance) or self.spawn_clearance < 0):
@@ -718,7 +846,8 @@ class CarlaClient:
             self.pos_inits, self.pos_agents, self.world, self.calib, self.car_bp, self.pos_weathers, self.scene_names, self.ncarinfo, self.client = \
                     init_env(host, port, tm_port, width, height, timeout, calibf, ncarcalib,
                              rnd_seed, map_name, p_assets, reuse_world=reuse_world,
-                             lifecycle=self._world_context)
+                             lifecycle=self._world_context,
+                             **({'traffic_cache_dir': traffic_cache_dir} if traffic_cache_dir is not None else {}))
         except BaseException:
             self.close()
             raise
@@ -795,7 +924,8 @@ class CarlaClient:
                     cam_adjust = {name: {'yaw': np.random.uniform(-self.cam_yaw_adjust, self.cam_yaw_adjust),
                                          'fov': np.random.uniform(-self.cam_fov_adjust, self.cam_fov_adjust)}
                                   for name in CAMORDER}
-                    record = {}
+                    record = dict(scene_selection=dict(waypoint_index=int(init_ix),
+                        waypoint_count=len(self.pos_inits), blueprint=self.car_bp.id))
                     self.last_capture = record
                     result = scrape_single(self.world, self.car_bp, self.pos_inits[init_ix],
                         self.clock, self.display, nnpc, self.pos_agents, self.pos_inits,
@@ -806,7 +936,11 @@ class CarlaClient:
                         self.tm_port, self.num_npcs, client=self.client,
                         owner_context=self._world_context, capture_record=record,
                         timeout=self.timeout, warmup_frames=self.warmup_frames,
-                        max_spawn_attempts=self.max_spawn_attempts, spawn_clearance=self.spawn_clearance)
+                        max_spawn_attempts=self.max_spawn_attempts, spawn_clearance=self.spawn_clearance,
+                        **({'strict_npc_setup': True} if self.strict_npc_setup else {}),
+                        **({'ego_spawn_clearance': self.ego_spawn_clearance}
+                           if self.ego_spawn_clearance is not None else {}),
+                        **({'lane_teacher': True} if self.lane_teacher else {}))
                     self.current_ix, images, intrins, bboxes_1, bboxes_2 = result
                     sessions.append([images, intrins, bboxes_1, bboxes_2])
                     capture_records.append(record)

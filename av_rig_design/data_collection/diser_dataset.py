@@ -78,6 +78,9 @@ def load_plan(path):
         raise ValueError('Declare a TRAIN/VAL profile with a nonempty trial cadence')
     windows = []
     for part in splits.values():
+        offset = part.get('sample_index_offset', 0)
+        if type(offset) is not int or offset < 0:
+            raise ValueError('Sample index offset must be a nonnegative integer')
         start = plan['seed'] + part['seed_offset']
         if type(part['trials']) is not int or part['trials'] <= 0 or not 0 <= start < start + part['trials'] <= 2**32:
             raise ValueError('Invalid trial count or seed interval')
@@ -105,7 +108,10 @@ def protocol(plan, auxiliary):
 
 def split_manifest(spec, split, steps):
     plan = spec['plan']
-    return dict(format_version=FORMAT_VERSION, task=TASK, split=split, pilot=plan['pilot'],
+    # Omit the default so historical manifests remain byte-for-byte compatible in structure.
+    offset = plan['splits'][split].get('sample_index_offset', 0)
+    identity = {'sample_index_offset': offset} if offset else {}
+    return dict(format_version=FORMAT_VERSION, task=TASK, split=split, pilot=plan['pilot'], **identity,
                 target_samples=len(steps)*plan['splits'][split]['trials'], camera_names=list(CAMERA_NAMES),
                 map_name=plan['splits'][split]['town'], config_sha256=content_hash(spec),
                 samples=[], status='collecting')
@@ -240,7 +246,7 @@ def read_trial(splitdir, spec, split, trial, steps, *, hash_files):
         raise ValueError(f'Incomplete trial in {path}')
     verify_trial_clock(spec['plan'], receipt['cleanup'], steps, [r['snapshot_frame'] for r in rows])
     for j, row in enumerate(rows):
-        ix = trial*len(steps)+j
+        ix = spec['plan']['splits'][split].get('sample_index_offset', 0) + trial*len(steps)+j
         if (row['index'], row['sample_id'], row['path'], row['trial_step'], row['camera_count'], row['camera_names']) != (
                 ix, f'{split}-{ix:07d}', _row_path(split, trial, ix), steps[j], 6, list(CAMERA_NAMES)):
             raise ValueError(f'Sample identity differs in {path}')
@@ -321,7 +327,7 @@ def collect_trials(root, spec, split, steps, manifest, backend, limit):
         for j,(slot,raw) in enumerate(zip(steps,observations)):
             if raw['metadata']['trial_step'] != slot:
                 raise ValueError('Backend returned a different trial capture step')
-            index = trial*len(steps)+j
+            index = plan['splits'][split].get('sample_index_offset', 0) + trial*len(steps)+j
             sid = f'{split}-{index:07d}'
             arrays = frame_arrays(raw, sid, index, split, trial, slot, seed, manifest['config_sha256'],
                                   randomized=plan.get('camera_rig') == PAPER_RIG, auxiliary=spec['auxiliary'])

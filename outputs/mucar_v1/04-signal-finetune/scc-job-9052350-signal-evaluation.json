@@ -1,0 +1,114 @@
+{
+  "candidate_csv": "outputs/signal_validation/eligible_candidates_9052088.csv",
+  "color_order": [
+    "red",
+    "yellow",
+    "green"
+  ],
+  "scene_counts": {
+    "red": 825,
+    "green": 140,
+    "yellow": 182
+  },
+  "results": [
+    {
+      "step": 1000,
+      "checkpoint": "outputs/stage2/stage2-10k-5epochs-9035149/step_checkpoints/epoch=0-step=1000.ckpt",
+      "accuracy": 0.7192676547515258,
+      "balanced_accuracy": 0.3333333432674408,
+      "recall_by_color": {
+        "red": 1.0,
+        "yellow": 0.0,
+        "green": 0.0
+      },
+      "predicted_counts": {
+        "red": 1147,
+        "yellow": 0,
+        "green": 0
+      },
+      "confusion_matrix": [
+        [
+          825,
+          0,
+          0
+        ],
+        [
+          182,
+          0,
+          0
+        ],
+        [
+          140,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "step": 22000,
+      "checkpoint": "outputs/stage2/stage2-10k-5epochs-9035149/step_checkpoints/epoch=4-step=22000.ckpt",
+      "accuracy": 0.7192676547515258,
+      "balanced_accuracy": 0.3333333432674408,
+      "recall_by_color": {
+        "red": 1.0,
+        "yellow": 0.0,
+        "green": 0.0
+      },
+      "predicted_counts": {
+        "red": 1147,
+        "yellow": 0,
+        "green": 0
+      },
+      "confusion_matrix": [
+        [
+          825,
+          0,
+          0
+        ],
+        [
+          182,
+          0,
+          0
+        ],
+        [
+          140,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "step": 25000,
+      "checkpoint": "outputs/stage2/stage2-10k-5epochs-9035149/step_checkpoints/epoch=4-step=25000.ckpt",
+      "accuracy": 0.7192676547515258,
+      "balanced_accuracy": 0.3333333432674408,
+      "recall_by_color": {
+        "red": 1.0,
+        "yellow": 0.0,
+        "green": 0.0
+      },
+      "predicted_counts": {
+        "red": 1147,
+        "yellow": 0,
+        "green": 0
+      },
+      "confusion_matrix": [
+        [
+          825,
+          0,
+          0
+        ],
+        [
+          182,
+          0,
+          0
+        ],
+        [
+          140,
+          0,
+          0
+        ]
+      ]
+    }
+  ]
+}

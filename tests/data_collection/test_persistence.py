@@ -1,4 +1,4 @@
-"""Offline collection checks with temporary files and disconnected processes."""
+"""Check atomic scene publication, orphan recovery and manifest integrity."""
 
 from copy import deepcopy
 import json

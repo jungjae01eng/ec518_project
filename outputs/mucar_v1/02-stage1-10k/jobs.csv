@@ -1,0 +1,4 @@
+job,task,status,evidence
+8989623,training,completed,"40/40 epochs, step 25000 in ec518_10k_scratch.o8989623"
+9019098,validation,failed,PermissionError reading first VAL capture in ec518_val40.o9019098
+9019446,validation,completed,40 epoch scores and best_checkpoint.json in validation_9019446

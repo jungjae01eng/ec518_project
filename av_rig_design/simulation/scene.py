@@ -10,6 +10,8 @@ import matplotlib.pyplot as plt
 from math import sin, cos
 import random
 import socket
+import hashlib
+from pathlib import Path
 
 # Prefer the verified installed client; retain historical lookup as a fallback.
 try:
@@ -90,7 +92,8 @@ def circle_points(r, n):
 
 
 def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og_color,
-             nnpc_position_std, nnpc_yaw_std, tm_port, on_spawn=None, spawn_clearance=0.05):
+             nnpc_position_std, nnpc_yaw_std, tm_port, on_spawn=None, spawn_clearance=0.05,
+             strict_setup=False):
 
     # ego_x, ego_y, ego_z = ego_start.location.x, ego_start.location.y, ego_start.location.z
     # colorrange = (0.5 - car_color_range, 0.5 + car_color_range)
@@ -166,6 +169,7 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
             break
         if np.random.uniform() > 0.05:
             continue
+        agent = None
         try:
             agentbp = np.random.choice(pos_agents)
             if agentbp.has_attribute('role_name'):
@@ -193,6 +197,11 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
             agents.append(agent)
             agent.set_autopilot(True, tm_port=tm_port)
         except Exception as e:
+            # V3 permits ordinary occupied spawn points, but never hides a
+            # failed autopilot/RPC after an actor has changed the world.
+            if strict_setup and not (agent is None and isinstance(e, RuntimeError)
+                                     and 'collision at spawn position' in str(e).lower()):
+                raise
             print(e)
             pass
             #print('Skipping because:', e)
@@ -200,8 +209,43 @@ def add_npcs(world, nnpcs, pos_agents, ego_start, pos_inits, car_color_range, og
     return agents
 
 
+def _prepare_traffic_manager_cache(client, world, directory):
+    """Cook the loaded map into a fresh private cache before native TM loading.
+
+    CARLA 0.9.15 ships an incorrect Town03_Opt cache. The file-base setting is
+    process-global, so the fresh provider owns this cache for its whole lifetime.
+    This follows DiserCapture without changing historical collector source.
+    """
+    cache = Path(directory).resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    if any(cache.iterdir()):
+        raise ValueError('Traffic Manager requires a fresh private cache directory')
+    if not client.set_files_base_folder(str(cache)):
+        raise RuntimeError('Could not select private Traffic Manager cache')
+    road_map = world.get_map()
+    version = client.get_server_version()
+    if not version or Path(version).name != version or version in ('.', '..'):
+        raise ValueError('Invalid CARLA cache version')
+    files = client.get_required_files('TM', False)
+    if len(files) != 1:
+        raise ValueError('Expected one Traffic Manager cache for the loaded map')
+    relative = Path(files[0])
+    if (relative.is_absolute() or '..' in relative.parts or relative.suffix != '.bin'
+            or relative.stem != road_map.name.rsplit('/', 1)[-1]):
+        raise ValueError('Traffic Manager cache does not match the loaded map')
+    target = cache / version / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    road_map.cook_in_memory_map(str(target))
+    if not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError('Traffic Manager map cooking produced no cache')
+    return dict(protocol='private_cooked_map_v1', map_name=road_map.name,
+                server_version=version, filename=relative.as_posix(),
+                opendrive_sha256=hashlib.sha256(road_map.to_opendrive().encode()).hexdigest(),
+                sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+
+
 def init_env(host, port, tm_port, width, height, timeout, calibf, ncarcalib, rnd_seed,
-             map_name, p_assets, reuse_world=False, lifecycle=None):
+             map_name, p_assets, reuse_world=False, lifecycle=None, traffic_cache_dir=None):
     client = carla.Client(host, port)
     client.set_timeout(timeout)
     if not reuse_world:
@@ -230,6 +274,11 @@ def init_env(host, port, tm_port, width, height, timeout, calibf, ncarcalib, rnd
     if tm_exists:
         raise RuntimeError(f'Traffic Manager port {tm_port} is already occupied; choose a free port')
 
+    # V3 opts in; historical callers retain their existing cache behavior.
+    if traffic_cache_dir is not None:
+        receipt = _prepare_traffic_manager_cache(client, world, traffic_cache_dir)
+        if lifecycle is not None:
+            lifecycle['traffic_cache'] = receipt
     settings = world.get_settings()
     tm = client.get_trafficmanager(tm_port)
     if lifecycle is not None:

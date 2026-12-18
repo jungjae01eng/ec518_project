@@ -1,4 +1,4 @@
-"""Offline collection checks with temporary files and disconnected processes."""
+"""Exercise collection leases, worker shutdown and simulator process ownership offline."""
 
 from copy import deepcopy
 import json

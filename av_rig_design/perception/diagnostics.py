@@ -297,7 +297,7 @@ def main():
     parser.add_argument('--plan', type=Path, default=SOURCE / 'configs/multitask_labels.yaml')
     parser.add_argument('--review', type=Path, required=True, help='Scoped geometry-review JSON matching the saved pilot')
     parser.add_argument('--checkpoint', type=Path, default=PROJECT / 'assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt')
-    parser.add_argument('--output', type=Path, help='New run directory (default: outputs/diagnostics/<timestamp>_pm-update; America/New_York time)')
+    parser.add_argument('--output', type=Path, help='New run directory (default: outputs/archive/runs/diagnostics/<timestamp>_pm-update; America/New_York time)')
     args = parser.parse_args()
     if args.output is None:
         args.output = default_output('diagnostics', 'pm-update')

@@ -1,0 +1,438 @@
+{
+  "lane_review": {
+    "scope": "Nov 17 rejected frame from the earlier variable-camera acquisition. Candidate additions stayed unapproved.",
+    "receipt_sha256": "3a55f04e3a532d8ed1bfc5483342c96e6ee69e99e7ef63b49b4fa88fa517a570",
+    "evidence": {
+      "status": "UNAPPROVED_RENDERED_REVIEW_ONLY",
+      "created_eastern": "2026-11-17T10:03:30.918909-05:00",
+      "sample_id": "train-0013244",
+      "scene_seed": 13286,
+      "frame": 40895,
+      "source_capture_sha256": "7603a8e23172134adb49d10f5417e1ed456dccd509f671dbe286c1af8d02aad1",
+      "base_review_sha256": "d452a9885944a0fe93ce3979db2a0557d9c55864b9322b8aeff04634b6275f3b",
+      "counts": {
+        "original_review": 3051,
+        "candidate_additions": 483,
+        "observed_paint": 1560,
+        "vehicle_occluded_original": 701
+      },
+      "current_coverage": {
+        "negative_cells": 2350,
+        "total_valid_cells": 3910,
+        "negative_tile_counts": [
+          [
+            0,
+            508,
+            405,
+            589
+          ],
+          [
+            0,
+            303,
+            201,
+            0
+          ],
+          [
+            0,
+            208,
+            73,
+            0
+          ],
+          [
+            63,
+            0,
+            0,
+            0
+          ]
+        ],
+        "qualifying_tiles": 6,
+        "passes": false,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      },
+      "hypothetical_if_all_candidates_independently_approved": {
+        "negative_cells": 2833,
+        "total_valid_cells": 4393,
+        "negative_tile_counts": [
+          [
+            0,
+            755,
+            536,
+            589
+          ],
+          [
+            0,
+            403,
+            206,
+            0
+          ],
+          [
+            0,
+            208,
+            73,
+            0
+          ],
+          [
+            63,
+            0,
+            0,
+            0
+          ]
+        ],
+        "qualifying_tiles": 6,
+        "passes": true,
+        "thresholds": {
+          "min_negative_cells": 2000,
+          "min_valid_cells": 4000,
+          "min_qualifying_tiles": 4,
+          "min_negatives_per_tile": 100
+        }
+      }
+    }
+  },
+  "contract_audit": {
+    "date": "2026-11-20",
+    "scope": "Output and loss parity on three identical input fixtures.",
+    "receipt_sha256": "9eb50f9b0e622b2e95d76310183b6689367b9fed4ef72371973da2424d7825f2",
+    "evidence": {
+      "pin": "a49fe9c0f42eb613f27eec0b91fe86dbf1b05655",
+      "native_commit": "f7fa0baed029d7f89f9debd1df7f00ff6bdc8e23",
+      "model_fixture_ids": [
+        "train-0016444",
+        "train-0018937",
+        "val-0001182"
+      ],
+      "native_and_upstream_model_config_equal": true,
+      "native_and_upstream_loss_config_equal": true,
+      "comparison": [
+        {
+          "sample_id": "train-0016444",
+          "output": "bev",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true
+        },
+        {
+          "sample_id": "train-0016444",
+          "output": "center",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true,
+          "paired_loss_absolute_difference": {
+            "total": 0.0,
+            "bce": 0.0,
+            "focal": 0.0
+          }
+        },
+        {
+          "sample_id": "train-0018937",
+          "output": "bev",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true
+        },
+        {
+          "sample_id": "train-0018937",
+          "output": "center",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true,
+          "paired_loss_absolute_difference": {
+            "total": 0.0,
+            "bce": 0.0,
+            "focal": 0.0
+          }
+        },
+        {
+          "sample_id": "val-0001182",
+          "output": "bev",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true
+        },
+        {
+          "sample_id": "val-0001182",
+          "output": "center",
+          "shape": [
+            1,
+            1,
+            200,
+            200
+          ],
+          "dtype": "float32",
+          "different_cells": 0,
+          "max_abs_difference": 0.0,
+          "allclose_rtol1em6_atol1em6": true,
+          "paired_loss_absolute_difference": {
+            "total": 0.0,
+            "bce": 0.0,
+            "focal": 0.0
+          }
+        }
+      ]
+    }
+  },
+  "six_camera_pilot": {
+    "date": "2026-11-20",
+    "scope": "Limited pilot TRAIN/VAL geometry replay and annotations.",
+    "receipt_sha256": "7b81675496f01f7f77026a0604b3f538820ee2e6e4153ff3d006070d4d05cf1c",
+    "evidence": {
+      "protocol_sha256": "7405ab71e4fc130c1e88887e8501a73e659313c6407f5ab80c67647def2cf96a",
+      "splits": {
+        "train": {
+          "samples": 40,
+          "views": 240,
+          "paint_cells": 105367,
+          "negative_cells": 188043,
+          "valid_cells": 293410,
+          "unknown_cells": 1306590,
+          "signal_status": {
+            "unresolved": 21,
+            "absent": 19
+          },
+          "signal_state": {
+            "-1": 40
+          },
+          "visibility": {},
+          "negative_by_class": {
+            "Sidewalk": 136160,
+            "Terrain": 51883
+          },
+          "signal_eligible": 0,
+          "maximum_named_translation_error_m": 1.795282383866534e-05,
+          "maximum_named_rotation_entry_error": 8.778741821258151e-07,
+          "maximum_nominal_extrinsic_entry_error": 1.8542957719747122e-05,
+          "maximum_intrinsic_entry_error": 1.3340159796371154e-05,
+          "maximum_pose_chain_entry_error": 5.684341886080802e-14,
+          "maximum_projection_error_pixels": 0.0005624411433018395,
+          "unequal_vehicle_cells": 0,
+          "witnesses": [
+            {
+              "class_name": "Sidewalk",
+              "source_u": 640,
+              "source_v": 179,
+              "semantic_id": 2,
+              "depth_m": 60.64295959472656,
+              "expected_cell": [
+                1,
+                56
+              ],
+              "independent_cell": [
+                1,
+                56
+              ],
+              "ego_point_m": [
+                49.495458491397784,
+                -21.98354932310567,
+                -0.5124969541210269
+              ],
+              "local_plane_error_m": 8.900346044987684e-05,
+              "lane_is_negative": true
+            }
+          ],
+          "paint_witness": {
+            "class_name": "RoadLines",
+            "source_u": 997,
+            "source_v": 901,
+            "semantic_id": 24,
+            "depth_m": 61.54191970825195,
+            "independent_cell": [
+              100,
+              97
+            ],
+            "ego_point_m": [
+              0.004702944833873346,
+              -1.5923886249999841,
+              -0.02487570710329834
+            ],
+            "lane_is_positive": true
+          },
+          "representative_records": [
+            "train-0000000",
+            "train-0000010",
+            "train-0000020",
+            "train-0000030"
+          ],
+          "per_sample_ranges": {
+            "paint_cells": [
+              1867,
+              3797
+            ],
+            "negative_cells": [
+              206,
+              7437
+            ],
+            "valid_cells": [
+              2624,
+              10284
+            ],
+            "unknown_cells": [
+              29716,
+              37376
+            ]
+          }
+        },
+        "val": {
+          "samples": 20,
+          "views": 120,
+          "paint_cells": 57975,
+          "negative_cells": 70981,
+          "valid_cells": 128956,
+          "unknown_cells": 671044,
+          "signal_status": {
+            "absent": 16,
+            "unresolved": 4
+          },
+          "signal_state": {
+            "-1": 20
+          },
+          "visibility": {},
+          "negative_by_class": {
+            "Sidewalk": 30923,
+            "Terrain": 40058
+          },
+          "signal_eligible": 0,
+          "maximum_named_translation_error_m": 2.153797340116084e-05,
+          "maximum_named_rotation_entry_error": 9.328354632076596e-07,
+          "maximum_nominal_extrinsic_entry_error": 2.1376093009395358e-05,
+          "maximum_intrinsic_entry_error": 1.3340159796371154e-05,
+          "maximum_pose_chain_entry_error": 2.842170943040401e-14,
+          "maximum_projection_error_pixels": 0.0005796527640882232,
+          "unequal_vehicle_cells": 0,
+          "witnesses": [
+            {
+              "class_name": "Sidewalk",
+              "source_u": 627,
+              "source_v": 84,
+              "semantic_id": 2,
+              "depth_m": 60.03791427612305,
+              "expected_cell": [
+                1,
+                54
+              ],
+              "independent_cell": [
+                1,
+                54
+              ],
+              "ego_point_m": [
+                49.48174623091181,
+                -23.24651162834226,
+                -0.04197099343463506
+              ],
+              "local_plane_error_m": 5.405919801471093e-06,
+              "lane_is_negative": true
+            }
+          ],
+          "paint_witness": {
+            "class_name": "RoadLines",
+            "source_u": 890,
+            "source_v": 890,
+            "semantic_id": 24,
+            "depth_m": 60.062828063964844,
+            "independent_cell": [
+              91,
+              90
+            ],
+            "ego_point_m": [
+              4.6165140981973245,
+              -4.916481867583471,
+              -0.04580272399241636
+            ],
+            "lane_is_positive": true
+          },
+          "representative_records": [
+            "val-0000000",
+            "val-0000010"
+          ],
+          "per_sample_ranges": {
+            "paint_cells": [
+              2417,
+              3771
+            ],
+            "negative_cells": [
+              362,
+              7145
+            ],
+            "valid_cells": [
+              2779,
+              9637
+            ],
+            "unknown_cells": [
+              30363,
+              37221
+            ]
+          }
+        }
+      },
+      "limits": [
+        "Finite pilot scenes only",
+        "Roadway paint negatives stay unknown",
+        "A single teacher cannot certify completely hidden stacked roadway layers",
+        "Pose/box/image self-consistency does not establish all native semantic accuracy or perception performance"
+      ]
+    }
+  },
+  "first_500_signal_review": {
+    "date": "2026-11-21",
+    "status_at_review": "collection paused",
+    "scope": "Original multiple-frame protocol. Native saved labels only; hypothetical reassociations excluded.",
+    "town": "Town03_Opt",
+    "trajectories": 50,
+    "frames": 500,
+    "eligible": 18,
+    "eligible_states": {
+      "red": 18,
+      "yellow": 0,
+      "green": 0
+    },
+    "unique_stop_visible": 16,
+    "unique_stop_unconfirmed_view": 2,
+    "no_stop_on_complete_approach": 203,
+    "ego_inside_junction_incomplete_route": 206,
+    "road_fork_incomplete_route": 73,
+    "saved_report_sha256": "cf5c228f72817be3e012abe5f2c434301ee8f177927c17707626d0cf0064999a",
+    "train_manifest_sha256": "53154f35566b557498c441e76f4c8c2924e2eb87b6935650d5a427840fb5c104",
+    "original_review_sha256": "9520e6d6f3dd47072a5251de91ae5b78b4a027d3d7be1492c9fcb0916a93115b",
+    "native_protocol_sha256": "9d21ebcc6d683c1f16473c9a6dee7476294b79349cf241f5e56427657f9be4bf",
+    "opendrive_sha256": "abf177bcd9b66cfefb7ac4919f6456815f1384f4229f1343c8a6a90bbb7713c9"
+  }
+}

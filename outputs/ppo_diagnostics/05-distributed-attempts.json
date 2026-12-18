@@ -1,0 +1,74 @@
+{
+  "protocol": "vehicle/lane PPO with canonical replay; separate history from vehicle-only scene-bank PPO",
+  "archive_roots": [
+    "outputs/archive/runs/diagnostics/scc-job-9111190",
+    "outputs/archive/runs/camera_design/experiment_b/20261205_distributed"
+  ],
+  "attempts": [
+    {
+      "date": "2026-12-05",
+      "job": 9111190,
+      "name": "SCC vehicle/lane preflight",
+      "status": "failed",
+      "rpc_error": "get_server_version timed out after 5 seconds on port 2050",
+      "ppo_decisions": 0,
+      "evidence": {
+        "scc/job-9111190/job.log": "a1adb4080b8ee4345290938caeead1b08e244669a80032939fe14f00be9f7552",
+        "failed-attempt/preflight.log": "650de5a4eb514f1be6c8072d7e11fec56ad18fa3ebb2f8fa9b9a255f5333eb20",
+        "profile.yaml": "66050663c7fa8df34c3594f9d8b87879af9c61344a8e8a3cf9b4fccec3a42c3f",
+        "EVIDENCE_SHA256SUMS": "8160f424749758eca0e53b736d0fff23195be5cef2d1e494966f008dc0cfe960",
+        "corrected/VERIFICATION.json": "e7feb0e77a5bd30229aae24c2826412062d7c058a94ccc361895aea2b01ba48e"
+      },
+      "scope": "The subsequent local wrapper tests passed. The cause of this live RPC startup failure was unresolved."
+    },
+    {
+      "name": "Seed-only replay",
+      "status": "failed before learning",
+      "train_target_sha256": {
+        "canonical": "80bd4c8b1e82a32d9e3194824400df7711dfe3a072ab12ff176e6b7803fedec7",
+        "actual": "8975ae6b0fd35ac9c3b48d68b1470c9249db122b4cd21aab451e485825ce8296"
+      },
+      "receipt_sha256": "03b9b70b8ea33bba9b9368b6146b7b22f94054a2e32e1c2eb5769afea667910c",
+      "completed_utc": "2026-12-05T22:18:59.993Z"
+    },
+    {
+      "name": "Recorded geometry replay preflight",
+      "status": "canonical_capture_passed",
+      "cases": {
+        "train": 3,
+        "design_validation": 3
+      },
+      "seconds": 12.154502453049645,
+      "receipt_sha256": "ca2887bbfef637324052a724729bcaa4453d3661b02c77bc870fad8ed6c7ac50",
+      "completed_utc": "2026-12-05T22:25:51.916Z"
+    },
+    {
+      "name": "Distributed 18-decision attempt",
+      "status": "failed",
+      "error": "TimeoutError: teacher group missing frame399467",
+      "completed_decisions": "unknown from the retained attempt ledger",
+      "source_revision": "5d12c87a7fc988fb9ee70f0b5b66e683facee4cc",
+      "receipt_sha256": "c0dea69fe2a89b638a3a7c0f99523b08dc3d5028e127bec999444375048750bb",
+      "completed_utc": "2026-12-05T22:54:08.491Z"
+    },
+    {
+      "name": "Local preflight with 120-second sensor deadline",
+      "status": "canonical_capture_passed",
+      "frames": 36,
+      "sensor_receives": 756,
+      "missing_callbacks": 0,
+      "receipt_sha256": "054d8658ad37e096d7c69c5c41c44130d04be3c19c5057a0cbf27f101b91a6fd",
+      "completed_utc": "2026-12-05T23:31:10.243Z"
+    },
+    {
+      "name": "Distributed retry with 120-second sensor deadline",
+      "status": "completion reported by operator",
+      "decisions": 18,
+      "pm_updates": 36,
+      "capture_queries": 72,
+      "invocation_seconds": 4874.994,
+      "evidence": "Operator terminal receipt recorded Dec 6. Remote checkpoint member bytes were not verified in this archive.",
+      "completion_report_date": "2026-12-06"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "job_id": 9120376,
+  "dataset": "multitask_10k_v1",
+  "splits": {
+    "train": {
+      "samples": 10000,
+      "manifest_sha256": "c73d759df746ba676ea77fe10f75a5b24abeeaee063aee54eb0101100a2b5ac8"
+    },
+    "val": {
+      "samples": 100,
+      "manifest_sha256": "a3089c10fdc73413c2fc81869a058c579be8ad7c5b6f3972d73b434aa74340fc"
+    }
+  },
+  "path_base": "repository root",
+  "checkpoint": "outputs/archive/scc/scc-job-9120376/run/checkpoints/last.ckpt",
+  "sha256": "f7537b0071e7b0e45980bcfae1a3534a0efb2a9a20e386ec4b2ab826031a0ebd",
+  "epoch_log_sha256": "2241cddf9cb15a665fc3e93a91e8b1f329e81e969b765e73f4a379006722a7f1",
+  "prepared_source_tarball_sha256": "faf52d89fabf9935b3a267461708c8803a13bf1bce792a165b6f7a59be68dea3"
+}

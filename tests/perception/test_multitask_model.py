@@ -10,13 +10,74 @@ from omegaconf import OmegaConf
 
 from tests.fixtures.perception import TinyCVT, TinyPM, camera_inputs, small_targets
 from av_rig_design.perception.model import MultiTaskPerception
-from av_rig_design.perception.losses import MultiTaskLoss, multitask_loss
-from cross_view_transformer.metrics import MaskedLaneIoU, EligibleSignalAccuracy
+from av_rig_design.perception.losses import MaskedLaneLoss, MultiTaskLoss, multitask_loss
+from cross_view_transformer.metrics import IoUMetric, MaskedLaneIoU, EligibleSignalAccuracy
 from cross_view_transformer.common import setup_model_module
 from cross_view_transformer.losses import MultipleLoss, BinarySegmentationLoss
 
 
 class MultitaskPerceptionTest(unittest.TestCase):
+    def test_vehicle_lane_factory_uses_native_cvt_without_signal_parameters(self):
+        from av_rig_design.perception.cvt import build_vehicle_lane_cvt
+
+        native = TinyCVT()
+        with mock.patch('av_rig_design.perception.cvt.CrossViewTransformer', return_value=native) as factory:
+            model = build_vehicle_lane_cvt(native.encoder, native.decoder, 64, native.outputs).eval()
+        factory.assert_called_once_with(native.encoder, native.decoder, 64, native.outputs)
+        self.assertIsNone(model.signal_head)
+        self.assertFalse(any('signal' in name for name in model.state_dict()))
+        # Real CVT execution is checked separately; this fixture checks task wiring for every requested view case.
+        for cameras in (1, 3, 6):
+            inputs = camera_inputs(cameras=cameras)
+            outputs = model(inputs)
+            self.assertEqual(set(outputs), {'bev', 'center', 'lane'})
+            self.assertEqual(tuple(outputs['lane'].shape), (1, 1, 200, 200))
+            self.assertTrue(torch.equal(outputs['bev'], native(inputs)['bev']))
+            batch = dict(bev=torch.zeros_like(outputs['bev']), lane_bev=torch.zeros_like(outputs['lane']),
+                         lane_valid=torch.ones_like(outputs['lane'], dtype=torch.bool))
+            # Independently backpropagate each task to establish shared-feature gradients from both losses.
+            for loss_fn, head in ((BinarySegmentationLoss(), model.cvt.to_logits),
+                                  (MaskedLaneLoss(), model.lane_head)):
+                model.zero_grad(set_to_none=True)
+                loss = loss_fn(model(inputs), batch)
+                self.assertTrue(torch.isfinite(loss))
+                loss.backward()
+                self.assertGreater(float(head.weight.grad.abs().sum()), 0.)
+                self.assertGreater(float(model.cvt.encoder.backbone.weight.grad.abs().sum()), 0.)
+
+    def test_stage1_lane_loss_ignores_unknown_cells_and_handles_empty_supervision(self):
+        logits = torch.tensor([[[[.2, -.7], [1., -2.]]]], requires_grad=True)
+        valid = torch.tensor([[[[True, False], [True, False]]]])
+        target = torch.tensor([[[[1., 0.], [0., 1.]]]])
+        batch = dict(lane_bev=target, lane_valid=valid)
+        loss_fn = MaskedLaneLoss()
+        actual = loss_fn(dict(lane=logits), batch)
+        known_logits, known_target = logits[valid], target[valid]
+        bce = F.binary_cross_entropy_with_logits(known_logits, known_target, reduction='none')
+        probability = known_logits.sigmoid()
+        pt = probability * known_target + (1-probability) * (1-known_target)
+        self.assertTrue(torch.allclose(actual, (bce * (1-pt).square()).mean()))
+        changed_logits = logits.detach().clone().masked_fill(~valid, 100.)
+        changed_target = target.clone().masked_fill(~valid, 1.)
+        self.assertTrue(torch.equal(actual, loss_fn(dict(lane=changed_logits),
+                                                   dict(batch, lane_bev=changed_target))))
+        actual.backward()
+        self.assertEqual(float(logits.grad[~valid].abs().sum()), 0.)
+        logits.grad = None
+        zero = loss_fn(dict(lane=logits), dict(batch, lane_valid=torch.zeros_like(valid)))
+        zero.backward()
+        self.assertEqual(float(zero), 0.)
+        self.assertEqual(float(logits.grad.abs().sum()), 0.)
+
+    def test_vehicle_metric_constructs_and_updates_on_cpu(self):
+        metric = IoUMetric(label_indices=None)
+        self.assertEqual(metric.tp.device.type, 'cpu')
+        metric.update(dict(bev=torch.tensor([10., 10., -10., -10.])),
+                      dict(bev=torch.tensor([1., 0., 1., 0.])))
+        for score in metric.compute().values():
+            self.assertAlmostEqual(score, 1/3, places=6)
+        self.assertEqual(metric.tp.device.type, 'cpu')
+
     def test_masked_losses_reduce_per_task_and_unknown_cells_have_zero_gradient(self):
         predictions = dict(
             bev=torch.linspace(-1., 1., 8).reshape(2, 1, 2, 2).requires_grad_(),

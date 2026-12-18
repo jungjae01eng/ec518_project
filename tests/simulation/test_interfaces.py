@@ -1,7 +1,6 @@
 """Offline import and CLI contracts for canonical simulator modules."""
 
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile

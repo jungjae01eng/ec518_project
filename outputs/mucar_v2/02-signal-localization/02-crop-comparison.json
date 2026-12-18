@@ -1,0 +1,186 @@
+{
+  "colors": [
+    "red",
+    "yellow",
+    "green"
+  ],
+  "scene_count": 1493,
+  "town": "Town03_Opt",
+  "checkpoint": {
+    "checkpoint_sha256": "16061a722a5967d2f6f2c8f59b292035fff015a30774d59a4bcd328f9ebb48e5",
+    "stage1_checkpoint_sha256": "6cb42aabd5b095db9e5ce69ce5f6d8903d594b149eca0214674bb21f60821f95",
+    "native_source_contract": true
+  },
+  "checkpoint_update": 25000,
+  "crop_metrics_sha256": "aa841242a393aca64bb45eeb8ecfb94c77139385017b88fe22e5c324dabade44",
+  "crop_panel_sha256": "08e8160befa2b53769871d1604b07b43549f51712529ec373291db8fec51bc11",
+  "cohort_manifest_sha256": "2b9ae1821ce1a72aa04ec03b3512eb9ddc2f2c0386845947d862a2e9e1fe431e",
+  "overall": {
+    "always_red": {
+      "count": 1493,
+      "confusion": [
+        [
+          1074,
+          0,
+          0
+        ],
+        [
+          226,
+          0,
+          0
+        ],
+        [
+          193,
+          0,
+          0
+        ]
+      ],
+      "predicted": [
+        1493,
+        0,
+        0
+      ],
+      "accuracy": 0.7193569993302076,
+      "balanced_accuracy": 0.3333333333333333,
+      "recall": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "rgb_crop": {
+      "count": 1493,
+      "confusion": [
+        [
+          821,
+          128,
+          125
+        ],
+        [
+          39,
+          161,
+          26
+        ],
+        [
+          43,
+          19,
+          131
+        ]
+      ],
+      "predicted": [
+        903,
+        308,
+        282
+      ],
+      "accuracy": 0.7454789015405224,
+      "balanced_accuracy": 0.71852596233669,
+      "recall": [
+        0.7644320297951583,
+        0.7123893805309734,
+        0.6787564766839378
+      ]
+    },
+    "stage2_six_views": {
+      "count": 1493,
+      "confusion": [
+        [
+          1074,
+          0,
+          0
+        ],
+        [
+          226,
+          0,
+          0
+        ],
+        [
+          193,
+          0,
+          0
+        ]
+      ],
+      "predicted": [
+        1493,
+        0,
+        0
+      ],
+      "accuracy": 0.7193569993302076,
+      "balanced_accuracy": 0.3333333333333333,
+      "recall": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    "stage2_visible_view": {
+      "count": 1493,
+      "confusion": [
+        [
+          1074,
+          0,
+          0
+        ],
+        [
+          226,
+          0,
+          0
+        ],
+        [
+          193,
+          0,
+          0
+        ]
+      ],
+      "predicted": [
+        1493,
+        0,
+        0
+      ],
+      "accuracy": 0.7193569993302076,
+      "balanced_accuracy": 0.3333333333333333,
+      "recall": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "mean_probabilities_by_truth": {
+    "red": {
+      "six_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ],
+      "visible_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ]
+    },
+    "yellow": {
+      "six_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ],
+      "visible_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ]
+    },
+    "green": {
+      "six_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ],
+      "visible_probabilities": [
+        0.3356337547302246,
+        0.3311505913734436,
+        0.3332156240940094
+      ]
+    }
+  }
+}

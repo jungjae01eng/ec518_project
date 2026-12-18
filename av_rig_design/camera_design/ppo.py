@@ -189,18 +189,49 @@ def load_multitask_checkpoint(directory, environment, device='cpu', expected_pro
     # Construction can seed the target; any failure from this point is fail-closed.
     try:
         vector = DummyVecEnv([lambda: environment])
+        custom_objects = None
+        protocol = manifest['provenance'].get('profile', {}).get('protocol')
+        fresh = protocol in ('mucar_v3_fresh_v1', 'mucar_v3_vehicle_lane_fresh_v1', 'diser_aligned_vehicle_lane_v1')
+        if ((fresh or protocol in ('vehicle_bank_v1', 'vehicle_bank_long_v1'))
+                and manifest['provenance'].get('scope') != 'injected_cpu_fixture'):
+            # Historical policy bundles serialize the feature class under the
+            # legacy `models` alias. Cloudpickle can recreate a different class
+            # object, making its zero-argument super() fail during construction.
+            from stablebaselines3.common.save_util import load_from_zip_file
+            from av_rig_design.camera_design.policy_features import BEVFeatureExtractor
+            with (directory / 'policy.zip').open('rb') as stream:
+                saved_policy, _, _ = load_from_zip_file(stream, device=device)
+            saved_kwargs = saved_policy['policy_kwargs']
+            saved_class = saved_kwargs['features_extractor_class']
+            if (saved_class.__name__ != 'BEVFeatureExtractor'
+                    or saved_class.__module__ != 'models'
+                    or set(saved_kwargs) != {'features_extractor_class', 'features_extractor_kwargs', 'ortho_init'}):
+                raise ValueError('Saved vehicle policy feature class differs from the declared architecture')
+            custom_objects = {'policy_kwargs': dict(saved_kwargs,
+                features_extractor_class=BEVFeatureExtractor)}
         with (directory / 'policy.zip').open('rb') as stream:
-            model = PPO.load(stream, env=vector, device=device, force_reset=False)
+            model = PPO.load(stream, env=vector, device=device, force_reset=False,
+                             custom_objects=custom_objects)
         _shared_environment(model)
         if (model.num_timesteps != saved['timesteps']
                 or not getattr(model, '_shared_boundary_ready', False)
                 or model._shared_chunk_size != saved['chunk_size']):
             raise ValueError('Policy and perception checkpoint boundaries disagree')
         environment.load_state_dict(saved['environment'])
+        # A bounded continuation may save a fully frozen PM. Restore its
+        # trainable flags before checking the native training signature.
+        saved_parameters = saved['perception']['signature']['parameters']
+        if all(item[3] is False for item in saved_parameters):
+            for parameter in environment.perception.parameters():
+                parameter.requires_grad_(False)
         steps = restore_perception_training_state(saved['perception'], environment.perception,
             environment.optimizer, environment.scheduler, expected_provenance=saved['provenance'])
         if steps != environment.optimizer_steps:
             raise ValueError('Environment and perception optimizer counters disagree')
+        if fresh:
+            draws = getattr(environment.provider, 'draw_counter', environment.fresh_nonempty_decisions)
+            if draws != environment.fresh_nonempty_decisions or environment.scheduler.last_epoch != steps:
+                raise ValueError('Fresh provider, PM scheduler and decision counters disagree')
         for key, value in saved['vector'].items():
             setattr(vector, key, value)
         random.setstate(saved['python_rng'])
