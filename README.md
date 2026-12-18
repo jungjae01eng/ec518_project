@@ -2,9 +2,7 @@
 
 MuCaR studies how camera position, orientation, field of view and count affect vehicle BEV segmentation, lane-marking BEV segmentation and governing traffic-signal recognition. It extends [DISeR](https://github.com/tzofi/diser) with multi-task perception and diagnostics, using CARLA, a calibration-aware CVT Perception Model (PM), and a PPO camera designer.
 
-Stage 1/2 perception and historical camera-search experiments are implemented. The current **V3 vehicle-only fresh-scene** path has completed CPU PPO18 and PPO36 recovery with normal BatchNorm. Frozen BN is an offline-validated experiment. Finalized V3 CUDA execution, long V3 training, multi-task V3 PPO and learned-rig TEST evaluation remain unverified. V3 is an EC518 adaptation, not an exact DISeR reproduction. [Results and provenance](outputs/README.md)
-
-The **DISeR-aligned vehicle+lane PPO** protocol is integrated in this checkout. It uses randomized TRAIN roads, NPC-only vehicle labels and native B+C masked lane supervision, with vehicle-only and joint reward controls. The selected Stage 1 donor is the completed 70/30 run (`vehicle_lane_stage1_bc30k_70_30_v1`, SCC job 9262641, update 75,000; `training.pt` SHA-256 `52457e5b151d69346315d5a306fd29463766dc0ac199b65845681cd22061e8ed`). Local strict loading, two fresh 15-NPC captures, a four-layout Town05 development bank, and PPO18→PPO36 recovery in both arms passed on CPU with live CARLA. The vehicle-only SCC PPO18 smoke (job 9281900) passed CUDA/Vulkan selection, two rendered-RGB probes, 18 decisions and paired checkpoint verification; SCC PPO36 recovery, the joint arm, and long runs remain pending. The 15-NPC development vehicle IoU is low and declined during the local first 36 decisions; this is an exploratory comparison, not a final TEST result. See the [pipeline guide](av_rig_design/pipeline/README.md#diser-aligned-vehicle--lane-integration). The ignored local SCC handoff is under `outputs/archive/handoffs/diser-vl-scc-20261217/`. The vehicle-only commands below describe the historical V3 workflow.
+The **DISeR-aligned vehicle and lane PPO** experiments use randomized TRAIN roads, NPC-only vehicle targets and masked lane-marking supervision. With the 70/30 Stage 1 donor, the vehicle-only run reached 5,004 decisions and our joint run stopped at 1,296 accepted decisions. The [matched comparison](paper_support/ppo_matched_1296/README.md) uses the first 1,296 decisions of both. A [second pair](#december-17-scc-9010-vehicle-and-joint-runs) starts from the completed 90/10 donor. Both pairs use equal online supervision. The two-task runs omit signal recognition and do not establish learned-rig performance on held-out TEST scenes. [Pipeline guide](av_rig_design/pipeline/README.md#diser-aligned-vehicle--lane-integration) · [Historical results](outputs/README.md)
 
 ## Requirements
 
@@ -15,7 +13,7 @@ The **DISeR-aligned vehicle+lane PPO** protocol is integrated in this checkout. 
 | Simulator | CARLA server **and Python client 0.9.15**, Town03_Opt and Town05_Opt for V3 |
 | Learning libraries | PyTorch 1.11.0+cu113, torchvision 0.12.0+cu113, Lightning 1.6.2 |
 | Other pinned dependencies | NumPy 1.23.5, Gym 0.23.1, Hydra 1.1.1; [complete lockfile](av_rig_design/requirements-baseline.lock.txt) |
-| GPU hardware used | RTX A2000 **12 GB** for desktop CARLA; L40S **48 GB** for completed historical finite-bank PPO. Two-task local PPO qualification used CPU with live CARLA; two-task SCC CUDA is not qualified. |
+| GPU hardware used | RTX A2000 **12 GB** for desktop CARLA; L40S **48 GB** on SCC for finite-bank and fresh-scene PPO with two off-screen CARLA servers and verified CUDA/Vulkan binding. |
 | GPU runtime | NVIDIA driver/Vulkan support for CARLA; CUDA 11.3-compatible driver for the pinned Torch wheel when training on GPU |
 | Host memory | No minimum RAM/VRAM established. Two-server startup has encountered host OOM; start sequentially and check available RAM/swap. |
 
@@ -49,7 +47,7 @@ outputs/archive/deployments/vehicle_bank_long5004/assets/stage1.ckpt
 outputs/archive/runs/camera_design/vehicle_bank_long_20261207/bank/
 ```
 
-The V3 donor is the selected V1 **vehicle Stage 1** checkpoint, not a Stage 2 checkpoint. V3 development uses the pinned bank manifest/completion receipt and nine analysis-validation NPZs; its TRAIN scenes are generated online. See [dataset preparation and integrity](datasets/README.md) and [V3 input contracts](av_rig_design/pipeline/README.md#mucar-v3-fresh-scene-protocol). Native Stage 1 training also needs the official nuScenes donor identified by [URL and SHA-256](assets/checkpoints/cvt_nuscenes_vehicles_50k.json); provision it at `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt`.
+The historical V3 vehicle-only workflow below uses the V1 **vehicle Stage 1** checkpoint and nine analysis-validation NPZs. The [two-task SCC continuation](#december-17-scc-joint-continuation) uses the completed 70/30 donor and four frozen Town05 DEV layouts. Both generate TRAIN scenes online. See [dataset preparation and integrity](datasets/README.md) and [V3 input contracts](av_rig_design/pipeline/README.md#mucar-v3-fresh-scene-protocol). Native Stage 1 training also needs the official nuScenes donor identified by [URL and SHA-256](assets/checkpoints/cvt_nuscenes_vehicles_50k.json) at `assets/checkpoints/cvt_nuscenes_vehicles_50k.ckpt`.
 
 ## Main workflow
 
@@ -114,11 +112,13 @@ python -B -m av_rig_design.data_collection.workflow --output "$PWD/datasets/my_m
 
 The active Stage 1 experiment is **B+C: 30,000 unique scenes, vehicle + lane, 40 epochs, physical batch 16 and 75,000 AdamW/OneCycle updates**, initialized from the verified nuScenes CVT. Camera subsets of size 1–6 are sampled from the six recorded views. This is a DISeR-aligned multi-task extension. The earlier November 15 dataset run completed 100,000 batch-one updates but reached only approximately **0.054% vehicle validation IoU**; its profile and evidence remain historical. See the [B+C implementation, qualification and SCC instructions](docs/research/diser_vs_mucar_v3_stage1.md). Existing PPO protocols are unchanged.
 
-SCC jobs9253112/9255169 retain their failed numerical-equivalence results. The final review supported production under separately identified exact-integrity and functional-recovery admission; GPU numerical trajectory equivalence remains unqualified. See the [final evidence review and production decision](docs/research/stage1_bc_implementation_verification.md#final-evidence-review-and-production-decision--december-15). The user reports that the original 50/50 Stage 1 job **9256412** completed; its result remains a comparison control. Research settings and the legacy strict gate remain unchanged.
+SCC jobs9253112/9255169 retain their failed numerical-equivalence results. The final review supported production under separately identified exact-integrity and functional-recovery admission; GPU numerical trajectory equivalence remains unqualified. See the [final evidence review and production decision](docs/research/stage1_bc_implementation_verification.md#final-evidence-review-and-production-decision--december-15). The completed 50/50 Stage 1 job **9256412** serves as the comparison control. Research settings and the legacy strict gate remain unchanged.
 
-Two opt-in Stage 1 task-weighting profiles, [70/30](av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml) and [90/10](av_rig_design/configs/vehicle_lane_stage1_bc30k_90_10_v1.yaml), retain the original data, sampler, architecture and 75,000-step schedule while changing only the vehicle/lane supervised loss coefficients. The completed 70/30 job **9262641** is the selected initializer for the first two-task PPO comparison: vehicle/lane Stage 1 losses were 1.4/0.6, while both PPO arms retain common online PM losses of 1.0/1.0 and differ only in camera reward weights. The latest authenticated SCC check on December 17 showed 90/10 job **9262642** still running; its result has not been used for donor selection. Neither Stage 1 profile changes PPO reward weights.
+Two opt-in Stage 1 task-weighting profiles, [70/30](av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml) and [90/10](av_rig_design/configs/vehicle_lane_stage1_bc30k_90_10_v1.yaml), retain the original data, sampler, architecture and 75,000-step schedule while changing only the vehicle/lane supervised loss coefficients. The completed 70/30 job **9262641** is the selected initializer for the first two-task PPO comparison: vehicle/lane Stage 1 losses were 1.4/0.6, while both PPO arms retain common online PM losses of 1.0/1.0 and differ only in camera reward weights. Neither Stage 1 profile changes PPO reward weights.
 
-Both DISeR-aligned PPO reward arms passed bounded SCC CUDA PPO18 and fresh-process PPO36 recovery with this donor: vehicle jobs **9281900/9282023** and joint jobs **9282104/9282209**. Each PPO36 receipt verifies a paired checkpoint, 58 PM updates, 29 fresh TRAIN targets and two rendered RGB probes. The 5,004-decision runs and untouched TEST comparison remain pending. See the [pipeline guide](av_rig_design/pipeline/README.md) and SCC output roots `diser_vl_ppo70_30_vehicle` and `diser_vl_ppo70_30_joint` for receipts.
+**Final Stage 1 results, December 17.** All three runs, including 90/10 job **9262642**, completed 75,000 updates. The final checkpoint and validation hashes match their completion receipts. At threshold 0.4, mean vehicle / masked lane IoU was **24.87% / 57.62%** for 50/50, **29.11% / 57.97%** for 70/30 and **33.74% / 58.36%** for 90/10. Each mean equally weights six camera counts after pooling 1,189 B development records per count. These are single-run observations. Use the [final figures and tables](paper_support/stage1_final_75000/README.md) and [verification record](paper_support/stage1_final_75000/provenance/verified.json) for this comparison. The earlier paper archive stops at 65,625 matched updates. Rebuild from the private local snapshots with `.venv/bin/python -B paper_support/scripts/publish_stage1.py --out paper_support/rebuilt_stage1_75000` using a new destination.
+
+Both reward arms passed bounded SCC CUDA PPO18 and fresh-process PPO36 recovery with the **70/30 donor**, using vehicle jobs **9281900/9282023** and joint jobs **9282104/9282209**. Each PPO36 receipt verifies a paired checkpoint, 58 PM updates, 29 fresh TRAIN targets and two rendered RGB probes. Vehicle job 9289872 finished the final segment at 5,004 decisions with 4,904 fresh TRAIN captures and 9,808 PM updates. The two arms use separate ports and a shared four-layout DEV bank. See the [pipeline guide](av_rig_design/pipeline/README.md) and SCC output roots `diser_vl_ppo70_30_vehicle` and `diser_vl_ppo70_30_joint` for receipts.
 
 These native **fixed-six** recipes require 25,000 TRAIN and 1,500 VAL records with task `ec518_diser_six_v1`. Stage 1 trains vehicle CVT; Stage 2 adds vehicle/lane/signal supervision with fresh optimizer state. They are not the teammate's exact 10k budgets. For variable-camera profiles and historical run reproduction, use the [perception guide](av_rig_design/perception/README.md).
 
@@ -137,7 +137,7 @@ python -B "$TRAINER" +experiment=cvt_diser_six_stage2_v1 # GPU training
 
 Each run writes resolved configuration, logs and `checkpoints/last.ckpt` beneath its output root. Keep the original Stage 1 donor for Stage 2 restoration. [Schedules and recovery](docs/diser_six_training.md)
 
-### 5. Run V3 vehicle-only camera optimization
+### 5. Run the historical V3 vehicle-only camera optimization
 
 Create fresh settings/output. Normal BN is the default; choose `--pm-bn-mode frozen_running_stats` **only for an explicitly planned experimental comparison**. The full PM schedule remains 10,008 updates even for an 18-decision run.
 
@@ -163,11 +163,81 @@ V3 execution evaluates the frozen PM on separate fixed/random reference rigs bef
 tail -n 1 "$BASE/run/analysis.jsonl" | python -m json.tool
 ```
 
-PPO reward is **pre-update TRAIN** vehicle IoU; reference scores are **development** metrics, not selected-rig TEST performance. There is no standalone V3 evaluation-only CLI. Supported saved-model evaluations with their required checkpoints/data are in the [evaluation guide](av_rig_design/evaluation/README.md). Final equal-adaptation learned-rig TEST evaluation is not complete.
+The vehicle control rewards pre-update TRAIN vehicle IoU. The joint arm rewards the mean of pre-update vehicle and masked lane IoU. Fixed and random DEV references track the changing PM on those reference rigs. They do not evaluate PPO-selected rigs. The two-task CLI provides separate reference and selected-rig checks. Supported saved-model evaluations with their required checkpoints/data are in the [evaluation guide](av_rig_design/evaluation/README.md). Final equal-adaptation learned-rig TEST evaluation is not complete.
 
 ### 7. Recover from a verified checkpoint
 
 Use a fresh continuation output and the latest complete **source/configuration-compatible** paired checkpoint. A native crash does not create a checkpoint automatically. Follow the [prepare → offline restore verification → execute sequence](av_rig_design/pipeline/README.md#development-evaluation-and-recovery); historical checkpoints require their original source fingerprints.
+
+#### December 17 SCC 90/10 vehicle and joint runs
+
+**Four-way comparison through decision 864.** Both 90/10 controllers accepted decision 864 on December 17. The [five-page review](paper_support/ppo_four_arm_864/review.pdf) and [figures, tables and reproduction notes](paper_support/ppo_four_arm_864/README.md) compare both donors under each reward at 144 episodes per run. Under vehicle-only reward, 90/10 versus 70/30 averaged 13.28% versus 9.60% vehicle IoU over nonempty TRAIN captures and 4.74 versus 3.19 cameras at episode end. The vehicle difference was +1.93 points after reweighting by the shared count distribution. These are observations from one seed with online adaptation. DEV only evaluates fixed and random reference rigs.
+
+The new deployment is `/projectnb/rlvn/projects/jungjae/ec518/experiments/20261217_diser_vl_ppo90_10_v1`. Its profiles have the same filenames as those in the earlier deployment. Use the profiles inside this deployment. The repository defaults remain pinned to the 70/30 donor. The 90/10 model had Stage 1 loss coefficients 1.8/0.2. The PM and the independent policy encoder both start from job **9262642**, checkpoint 75,000, SHA-256 `98252419ff85ebf42d4ed774f76479f034f6bed638fc9e3e27c7927ac0ec23e1`. Both training runs use the same 52-file Stage 1 source manifest despite its 70/30 filename.
+
+Both profiles match the archived 70/30 vehicle run apart from the donor identity and the requested reward. Each uses seed 2022, six decisions per episode, 18 per rollout, ten epochs of three minibatches, and up to 5,004 decisions. The online PM keeps normal BatchNorm, vehicle/lane loss 1/1, a six-observation FIFO, and two updates per nonempty decision on the fixed 10,008-step schedule. TRAIN uses fresh Town03_Opt scenes. Both arms use the original four-layout Town05_Opt DEV bank. TEST is untouched.
+
+| Arm | Reward weights, vehicle / lane | TRAIN / DEV / TM ports | First job | Recovery job | Output under SCC project |
+|---|---|---|---|---|---|
+| Vehicle only | 1 / 0 | 2110 / 2120 / 8110 | 9293344 | 9293374 | `outputs/diser_vl_ppo90_10_vehicle` |
+| Joint | 0.5 / 0.5 | 2130 / 2140 / 8130 | 9293348 | 9293373 | `outputs/diser_vl_ppo90_10_joint` |
+
+Both arms passed the decision-36 restore check on CUDA with 60 PPO optimizer steps and 58 PM updates. SCC reported successful exits for all four initial and recovery jobs. CARLA logged segmentation faults during teardown after checkpoint verification. The controllers then submitted **9293457** (vehicle) and **9293465** (joint) for decisions 37–432. Check the live logs for later progress.
+
+The original deployment is unchanged. The new archive, source checksums and exact one-time commands are saved on the workstation under `outputs/archive/handoffs/20261217_ppo90_pair_v1/` in `source.tar.gz`, `SHA256SUMS`, `source/SOURCE_SHA256SUMS` and `OPERATOR.md`. The [controller](scripts/scc_joint_ppo.py) runs once per arm in `chain90` mode from the new immutable source directory. It requires the initial job receipt, then verifies each successor before submitting another. The initial pair is in `smoke18/checkpoint-00000018`, followed by `recovery36/checkpoint-00000036` and bounded segments ending at `segment4590-5004/checkpoint-00005004` if all checks pass. Each contains `policy.zip`, `training.pt`, and `checkpoint.json`. The controllers stop on failed checks. Preserve the logs and use the last accepted checkpoint for any recovery review.
+
+Monitor the existing runs from the SCC login shell. The accepted decision is the last verified boundary. A progress line may be newer.
+
+```bash
+(
+  P=/projectnb/rlvn/projects/jungjae/ec518
+  B="$P/experiments/20261217_diser_vl_ppo90_10_v1"
+  date
+  qstat -u "$USER"
+  for arm in vehicle joint; do
+    OP="$B/op-$arm"
+    R="$P/outputs/diser_vl_ppo90_10_$arm"
+    printf '\n90/10 %s\n' "$arm"
+    grep -E ' Accepted | Submitted |Completed all|Error:' "$OP/chain.log" | tail -n 3 || true
+    id=$(awk '$2=="Submitted" {id=$3} END {print id}' "$OP/chain.log")
+    if test -z "$id"; then id=$(cat "$OP/job-18.id"); fi
+    D="$R/job-$id"
+    if test -s "$D/ppo.log"; then
+      grep -E '^Decision [0-9]+:|^Traceback|Error:' "$D/ppo.log" | tail -n 2 || true
+    elif test -s "$D/job.log"; then
+      tail -n 2 "$D/job.log" | cut -c1-160
+    fi
+  done
+)
+```
+
+#### December 17 SCC joint continuation
+
+**Stopped at the user's request.** The 70/30 joint controller accepted job 9292333 at 1,296 decisions. The next job, 9293188, was cancelled at 20:43 EST to avoid duplicating a teammate's run. Its partial output is excluded. At 1,296 decisions, vehicle-only / joint mean TRAIN vehicle IoU was 9.70% / 10.30% and lane IoU was 59.01% / 60.71% over nonempty captures. Terminal rigs averaged 3.19 / 3.81 cameras. With pooled camera-count frequencies the vehicle IoUs were 10.00% / 9.92%. These single-run summaries describe sampled rigs and online adaptation together. See [matched results and captions](paper_support/ppo_matched_1296/README.md).
+
+The [joint profile](av_rig_design/configs/mucar_v3_diser_vehicle_lane_joint_reward.yaml) uses 1.4/0.6 vehicle/lane losses for the Stage 1 donor, 1/1 online losses, and 0.5/0.5 reward. The [launcher](scripts/scc_mucar_v3.sh) requires one L40S, checks the assigned CUDA and Vulkan UUID, and starts owned CARLA 0.9.15 servers for Town03 TRAIN (2090) and Town05 DEV (2100), with TM port 8090. Preflight temporarily controls ticks, requires rendered RGB and destroys its camera before returning each world to asynchronous mode. The original training deployment stays under `experiments/20261217_diser_vl_ppo70_30/source`. The separate operator directory contains the launcher, qualification settings and checksums.
+
+The original `chain` mode of the [serial driver](scripts/scc_joint_ppo.py) is specific to this archived joint run. It checks the decision-36 manifest, both CUDA restores, fresh TRAIN transitions, fixed/random DEV records, checkpoint hashes and SGE accounting. It releases one segment at a time, with at most 432 decisions per job, eight CPU slots and a two-hour limit. A failed job stops the chain for review. Each segment saves a new pair every 18 decisions. The accepted boundary comes from the last verified segment, even if a later failed job wrote checkpoint files.
+
+Job **9291808** resumed joint decision 36 from job 9282209 and passed through decision 54 on an L40S. It added 14 fresh TRAIN scenes, 28 PM updates and 30 PPO optimizer steps. Both RGB probes passed sensor cleanup. Both servers logged segmentation faults at shutdown after the new checkpoint had reloaded successfully. SGE reported exit status 0. The driver accepted `qualify36-54/checkpoint-00000054` and submitted job **9291941** for decisions 55–432.
+
+Inspect progress from the SCC login shell without resubmitting anything.
+
+```bash
+PROJECT=/projectnb/rlvn/projects/jungjae/ec518
+OP="$PROJECT/experiments/20261217_diser_vl_ppo70_30/joint-cont-20261217-v1"
+JOINT="$PROJECT/outputs/diser_vl_ppo70_30_joint"
+qstat -u "$USER"
+tail -n 6 "$OP/chain.log"
+tail -n 1 "$OP/accepted.jsonl" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("Accepted",r["stop"],r["checkpoint"],r["accounting"])'
+read -r ID OUT < <(awk '$2=="Submitted" {id=$3; out=$NF} END {print id,out}' "$OP/chain.log")
+if test -f "$JOINT/job-$ID/job.log"; then tail -n 5 "$JOINT/job-$ID/job.log"; fi
+if test -f "$OUT/progress.jsonl"; then
+  tail -n 1 "$OUT/progress.jsonl" | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k:d[k] for k in ("decision","cameras","pm_updates","reward")})'
+fi
+```
+
+A verified finish requires the driver to accept stop 5004 after the final CUDA reload and successful accounting. The final pair belongs under `segment4590-5004/checkpoint-00005004/` in the joint output directory. A queued job, a partial progress record or a saved pair alone cannot establish completion.
 
 ## Repository structure and further documentation
 

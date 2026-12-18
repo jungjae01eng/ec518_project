@@ -93,7 +93,8 @@ class PolicyCameraCountsTest(unittest.TestCase):
             torch.save(dict(state_dict=state),path)
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             for protocol in ('vehicle_lane_stage1_bc30k_v1',
-                             'vehicle_lane_stage1_bc30k_70_30_v1'):
+                             'vehicle_lane_stage1_bc30k_70_30_v1',
+                             'vehicle_lane_stage1_bc30k_90_10_v1'):
                 with self.subTest(protocol=protocol), \
                         mock.patch.object(policy_features,'backbone',backbone), \
                         mock.patch.object(policy_features,'Encoder',OwnedEncoder), \

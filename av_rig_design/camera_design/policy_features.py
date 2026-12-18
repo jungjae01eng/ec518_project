@@ -72,7 +72,8 @@ class BEVFeatureExtractor(BaseFeaturesExtractor):
             if supervision == 'vehicle_lane':
                 from av_rig_design.perception.cvt import inspect_vehicle_lane_stage1
                 if donor_protocol in ('vehicle_lane_stage1_bc30k_v1',
-                                      'vehicle_lane_stage1_bc30k_70_30_v1'):
+                                      'vehicle_lane_stage1_bc30k_70_30_v1',
+                                      'vehicle_lane_stage1_bc30k_90_10_v1'):
                     from av_rig_design.perception.stage1_donor import inspect_bc_donor
                     provenance = inspect_bc_donor(ckpt_path, expected_sha256=expected_sha256,
                         expected_training_sources=expected_training_sources,

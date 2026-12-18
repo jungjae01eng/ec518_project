@@ -154,3 +154,5 @@ COLLECTION_HANDOFF.md
 # Dataset cards are source documentation, not payloads.
 !docs/datasets/
 !docs/datasets/*.md
+
+docs/*

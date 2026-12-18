@@ -16,6 +16,7 @@ VEHICLE_LANE_PROTOCOL = 'mucar_v3_vehicle_lane_fresh_v1'
 DISER_PROTOCOL = 'diser_aligned_vehicle_lane_v1'
 BC_DONOR_PROTOCOL = 'vehicle_lane_stage1_bc30k_v1'
 BC_70_30_DONOR_PROTOCOL = 'vehicle_lane_stage1_bc30k_70_30_v1'
+BC_90_10_DONOR_PROTOCOL = 'vehicle_lane_stage1_bc30k_90_10_v1'
 DONOR = '6882e53c63948eb26c1e6db2bf3105f7014def071feee261ae9f2dc5de06e676'
 
 
@@ -66,7 +67,7 @@ def stage1_sources(config):
 def _bc_donor_protocol(config):
     """Require an explicit Stage 1 objective identity for the DISeR PPO arms."""
     protocol = config['perception'].get('stage1_donor_protocol')
-    if protocol not in (BC_DONOR_PROTOCOL, BC_70_30_DONOR_PROTOCOL):
+    if protocol not in (BC_DONOR_PROTOCOL, BC_70_30_DONOR_PROTOCOL, BC_90_10_DONOR_PROTOCOL):
         raise ValueError('DISeR-aligned PPO requires a named completed B+C donor protocol')
     return protocol
 

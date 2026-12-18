@@ -13,7 +13,8 @@ import torch
 
 from av_rig_design.pipeline.experiment import load_experiment_config
 from av_rig_design.pipeline.fresh_experiment import (
-    BC_70_30_DONOR_PROTOCOL, BC_DONOR_PROTOCOL, DISER_PROTOCOL, _donor_options, stage1_sources,
+    BC_70_30_DONOR_PROTOCOL, BC_90_10_DONOR_PROTOCOL, BC_DONOR_PROTOCOL, DISER_PROTOCOL,
+    _donor_options, stage1_sources,
     frozen_rig_comparison, verify_selected_rigs, read_scene_configuration, load_settings)
 from av_rig_design.pipeline.environment import MultiTaskCameraEnv
 from av_rig_design.evaluation.metrics import evaluate_cases
@@ -66,11 +67,25 @@ class DiserAlignedIntegrationTest(unittest.TestCase):
         self.assertEqual(options['expected_training_sources'], stage1_sources(self.config))
         self.assertEqual(options['donor_protocol'], BC_70_30_DONOR_PROTOCOL)
         self.assertEqual(options['expected_protocol'], BC_70_30_DONOR_PROTOCOL)
-        for wrong in (None, BC_DONOR_PROTOCOL, 'v2_scc9120376_vehicle_lane_exploratory_v1'):
+        for wrong in (None, BC_DONOR_PROTOCOL, BC_90_10_DONOR_PROTOCOL, 'v2_scc9120376_vehicle_lane_exploratory_v1'):
             with self.assertRaisesRegex(ValueError, 'completed B.C'):
                 _donor_options(self.config, dict(stage1_checkpoint_sha256='a'*64, donor_protocol=wrong))
         scene = read_scene_configuration(SOURCE/'configs/mucar_v3_diser_vehicle_lane_scene.yaml')
         self.assertEqual(scene['protocol'], DISER_PROTOCOL)
+
+    def test_vehicle90_pilot_is_explicit_for_both_initializers(self):
+        from av_rig_design.perception.stage1_donor import VEHICLE90_SHA256
+        config = deepcopy(self.config)
+        config['perception']['stage1_donor_protocol'] = BC_90_10_DONOR_PROTOCOL
+        options = _donor_options(config, dict(stage1_checkpoint_sha256=VEHICLE90_SHA256,
+                                               donor_protocol=BC_90_10_DONOR_PROTOCOL))
+        self.assertEqual(options['donor_protocol'], BC_90_10_DONOR_PROTOCOL)
+        self.assertEqual(options['expected_protocol'], BC_90_10_DONOR_PROTOCOL)
+        self.assertEqual(options['expected_sha256'], VEHICLE90_SHA256)
+        self.assertEqual(options['expected_training_sources'], stage1_sources(self.config))
+        with self.assertRaisesRegex(ValueError, 'completed B.C'):
+            _donor_options(config, dict(stage1_checkpoint_sha256=VEHICLE90_SHA256,
+                                        donor_protocol=BC_70_30_DONOR_PROTOCOL))
 
     def test_frozen_reference_check_preserves_incomplete_on_failure(self):
         from types import SimpleNamespace

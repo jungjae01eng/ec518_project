@@ -16,6 +16,8 @@ from .cvt import NUSCENES_VEHICLE_SHA256
 
 
 PROTOCOL = 'vehicle_lane_stage1_bc30k_v1'
+# The 90/10 pilot is limited to the verified final payload of SCC job 9262642.
+VEHICLE90_SHA256 = '98252419ff85ebf42d4ed774f76479f034f6bed638fc9e3e27c7927ac0ec23e1'
 
 
 def file_sha256(path):
@@ -30,12 +32,14 @@ def file_sha256(path):
 def inspect_bc_donor(checkpoint, *, expected_sha256, expected_training_sources,
                      expected_protocol=PROTOCOL):
     """Verify the completed protocol, tensor payload and final validation evidence."""
-    from .stage1_training import (LOSS_WEIGHTS, VEHICLE70_PROTOCOL, validate_config,
-                                  read_checkpoint, verify_checkpoint)
+    from .stage1_training import (LOSS_WEIGHTS, VEHICLE70_PROTOCOL, VEHICLE90_PROTOCOL,
+                                  validate_config, read_checkpoint, verify_checkpoint)
     from cross_view_transformer.data.stage1_bc import TRAIN_MANIFESTS, CONFIG_HASHES, VAL1189_MANIFEST
 
-    if expected_protocol not in (PROTOCOL, VEHICLE70_PROTOCOL):
+    if expected_protocol not in (PROTOCOL, VEHICLE70_PROTOCOL, VEHICLE90_PROTOCOL):
         raise ValueError('B+C donor requires an explicitly supported completed protocol')
+    if expected_protocol == VEHICLE90_PROTOCOL and expected_sha256 != VEHICLE90_SHA256:
+        raise ValueError('90/10 pilot requires the verified SCC job 9262642 final checkpoint SHA-256')
     path = Path(checkpoint).resolve()
     if path.is_dir():
         path = path / 'training.pt'

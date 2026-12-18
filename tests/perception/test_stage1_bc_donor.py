@@ -4,12 +4,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 
 from av_rig_design.perception.stage1_donor import PROTOCOL, file_sha256, inspect_bc_donor
 from av_rig_design.perception.cvt import NUSCENES_VEHICLE_SHA256
-from av_rig_design.perception.stage1_training import VEHICLE70_PROTOCOL, load_configuration
+from av_rig_design.perception.stage1_training import VEHICLE70_PROTOCOL, VEHICLE90_PROTOCOL, load_configuration
 from cross_view_transformer.data.stage1_bc import CONFIG_HASHES, TRAIN_MANIFESTS, VAL1189_MANIFEST
 
 
@@ -75,17 +76,17 @@ class BCDonorAdmissionTest(unittest.TestCase):
                                 expected_training_sources=self.sources,
                                 expected_protocol=expected_protocol)
 
-    def use_vehicle70_protocol(self):
-        """Make the same completed fixture declare the separate 70/30 lineage."""
-        profile = Path(__file__).resolve().parents[2] / 'av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml'
+    def use_weighted_protocol(self, protocol=VEHICLE70_PROTOCOL):
+        """Make the completed fixture declare one specific weighted lineage."""
+        profile = Path(__file__).resolve().parents[2] / f'av_rig_design/configs/{protocol}.yaml'
         cfg = load_configuration(profile)
-        self.saved['stage1_bc']['protocol'] = VEHICLE70_PROTOCOL
+        self.saved['stage1_bc']['protocol'] = protocol
         self.saved['stage1_bc']['identity']['configuration'] = cfg
-        self.saved['hyper_parameters']['experiment']['protocol'] = VEHICLE70_PROTOCOL
+        self.saved['hyper_parameters']['experiment']['protocol'] = protocol
         self.saved['hyper_parameters']['optimizer'] = cfg['optimizer']
         self.saved['hyper_parameters']['scheduler'] = cfg['scheduler']
-        self.saved['hyper_parameters']['loss']['vehicle_weight'] = 1.4
-        self.saved['hyper_parameters']['loss']['lane_weight'] = 0.6
+        self.saved['hyper_parameters']['loss']['vehicle_weight'] = cfg['loss_weights']['vehicle']
+        self.saved['hyper_parameters']['loss']['lane_weight'] = cfg['loss_weights']['lane']
         self.write_fixture()
 
     def test_completed_contract_is_separate_from_older_donors(self):
@@ -94,7 +95,7 @@ class BCDonorAdmissionTest(unittest.TestCase):
         self.assertEqual(result['sample_presentations'], 1200000)
 
     def test_vehicle70_requires_explicit_protocol_and_exact_loss(self):
-        self.use_vehicle70_protocol()
+        self.use_weighted_protocol()
         self.assertEqual(self.inspect(VEHICLE70_PROTOCOL)['protocol'], VEHICLE70_PROTOCOL)
         with self.assertRaisesRegex(ValueError, 'protocol'):
             self.inspect()
@@ -105,17 +106,33 @@ class BCDonorAdmissionTest(unittest.TestCase):
             self.inspect(VEHICLE70_PROTOCOL)
 
     def test_vehicle70_rejects_wrong_source_and_unsupported_variant(self):
-        self.use_vehicle70_protocol()
+        self.use_weighted_protocol()
         with self.assertRaisesRegex(ValueError, 'source'):
             inspect_bc_donor(self.bundle, expected_sha256=self.digest,
                 expected_training_sources={'wrong': 'b' * 64}, expected_protocol=VEHICLE70_PROTOCOL)
         with self.assertRaisesRegex(ValueError, 'supported'):
-            self.inspect('vehicle_lane_stage1_bc30k_90_10_v1')
+            self.inspect('vehicle_lane_stage1_bc30k_unknown_v1')
+        with self.assertRaisesRegex(ValueError, '9262642'):
+            self.inspect(VEHICLE90_PROTOCOL)
         with self.assertRaisesRegex(ValueError, 'protocol'):
             self.inspect(PROTOCOL)
 
+    def test_vehicle90_pilot_requires_job_digest_protocol_and_loss(self):
+        self.use_weighted_protocol(VEHICLE90_PROTOCOL)
+        with self.assertRaisesRegex(ValueError, '9262642'):
+            self.inspect(VEHICLE90_PROTOCOL)
+        with self.assertRaisesRegex(ValueError, 'protocol'):
+            self.inspect(VEHICLE70_PROTOCOL)
+        # Replace only the fixed payload digest, retaining every native validation check.
+        pin = 'av_rig_design.perception.stage1_donor.VEHICLE90_SHA256'
+        with patch(pin, self.digest):
+            self.assertEqual(self.inspect(VEHICLE90_PROTOCOL)['protocol'], VEHICLE90_PROTOCOL)
+        self.saved['hyper_parameters']['loss']['lane_weight'] = .6
+        self.write_fixture()
+        with patch(pin, self.digest), self.assertRaisesRegex(ValueError, 'native loss'):
+            self.inspect(VEHICLE90_PROTOCOL)
+
     def test_native_loader_restores_both_heads_after_strict_admission(self):
-        from unittest.mock import patch
         from av_rig_design.perception.stage1_donor import load_bc_donor
         # Tiny declared architecture fixture: real admission and strict tensor load,
         # with only Hydra construction substituted to avoid a production-sized CVT.
@@ -134,7 +151,7 @@ class BCDonorAdmissionTest(unittest.TestCase):
         self.assertEqual(loaded.stage1_provenance['protocol'],PROTOCOL)
         for key,value in loaded.state_dict().items():
             self.assertTrue(torch.equal(value,self.saved['state_dict']['backbone.'+key]))
-        self.use_vehicle70_protocol()
+        self.use_weighted_protocol()
         with patch('hydra.utils.instantiate', return_value=model):
             weighted = load_bc_donor(self.bundle, expected_sha256=self.digest,
                 expected_training_sources=self.sources,

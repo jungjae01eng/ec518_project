@@ -1,7 +1,7 @@
 """CPU checks for the SCC wrapper's profile and paired-result admission."""
 
 import hashlib
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -9,10 +9,12 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from av_rig_design.pipeline.experiment import load_experiment_config
+from scripts import scc_joint_ppo as joint
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -144,6 +146,126 @@ class SccMucarV3LauncherTest(unittest.TestCase):
         result, receipt = self._verify_bundle(joint, omit_payload_hash=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(receipt)
+
+    def test_preflight_preserves_first_error_and_rejects_incomplete_cleanup(self):
+        """Exercise the actual probe body without opening a simulator or any socket."""
+        code = self.source.split("<<'PYRGB'\n", 1)[1].split("\nPYRGB", 1)[0]
+        for lose_tick, destroy_ok in [(True, False), (False, False), (False, True)]:
+            with self.subTest(lose_tick=lose_tick, destroy_ok=destroy_ok), tempfile.TemporaryDirectory() as tmp:
+                carla = Mock()
+                carla.__file__ = 'mock/carla/__init__.py'
+                client = carla.Client.return_value
+                client.get_client_version.return_value = client.get_server_version.return_value = '0.9.15'
+                world = client.get_world.return_value
+                road = world.get_map.return_value
+                road.name = 'Town03_Opt'
+                road.get_spawn_points.return_value = [SimpleNamespace(location=SimpleNamespace(z=1.))]
+                world.get_actors.return_value = []
+                world.get_settings.side_effect = lambda: SimpleNamespace(synchronous_mode=False)
+                sensor = world.spawn_actor.return_value
+                sensor.id = 12
+                sensor.destroy.return_value = destroy_ok
+                frame = SimpleNamespace(frame=17, height=224, width=400,
+                                        raw_data=bytes(range(256)) * 1400)
+                sensor.listen.side_effect = lambda callback: callback(frame)
+                if lose_tick:
+                    world.tick.side_effect = TimeoutError('original tick failed')
+                else:
+                    world.tick.return_value = 17
+                space = {}
+                # Substitute only the OS-specific PID/listener lookup.
+                before, after = code.split('deadline = time.monotonic() + 180', 1)
+                argv = ['-', '2090', road.name, tmp, '42']
+                with patch.dict(sys.modules, carla=carla), patch.object(sys, 'argv', argv), \
+                        redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+                    exec(before, space)
+                    space['owns_listener'] = lambda: True
+                    body = 'deadline = time.monotonic() + 180' + after
+                    if lose_tick:
+                        with self.assertRaisesRegex(TimeoutError, 'original tick failed'):
+                            exec(body, space)
+                    elif not destroy_ok:
+                        with self.assertRaisesRegex(RuntimeError, 'cleanup'):
+                            exec(body, space)
+                    else:
+                        exec(body, space)
+                sensor.stop.assert_called_once()
+                sensor.destroy.assert_called_once()
+                self.assertFalse(world.apply_settings.call_args.args[0].synchronous_mode)
+                self.assertEqual((Path(tmp) / 'rgb-2090.json').exists(), destroy_ok and not lose_tick)
+
+    def test_joint_stops_match_vehicle_boundaries_and_cumulative_budget(self):
+        stops = (54,) + joint.STOPS
+        self.assertEqual(stops[-1], 5004)
+        self.assertIn(1998, stops)
+        self.assertIn(4590, stops)
+        for start, stop in zip(stops, stops[1:]):
+            self.assertTrue(0 < stop - start <= 432 and stop % 18 == 0)
+
+    def test_90_pair_requires_own_profile_donor_ports_and_recovery(self):
+        """A new arm only changes the donor and its objective, with private servers."""
+        for plan in joint.PAIR:
+            cfg = load_experiment_config(plan.profile)
+            donor = 'vehicle_lane_stage1_bc30k_90_10_v1'
+            cfg['perception']['stage1_donor_protocol'] = donor
+            settings = dict(donor_protocol=donor, stage1_checkpoint_sha256=plan.donor_sha,
+                            server=dict(port=plan.train_port, validation_port=plan.train_port + 10),
+                            pm_schedule=dict(total_steps=10008))
+            with patch.dict(os.environ, EC518_PROFILE=plan.profile):
+                joint.check_identity(plan, cfg, settings)
+                for bad in (dict(stage1_checkpoint_sha256=joint.LEGACY.donor_sha),
+                            dict(server=dict(port=2070, validation_port=2080))):
+                    with self.assertRaises(RuntimeError):
+                        joint.check_identity(plan, cfg, dict(settings, **bad))
+                with self.assertRaises(RuntimeError):
+                    joint.check_identity(next(p for p in joint.PAIR if p != plan), cfg, settings)
+            stops = (18, 36) + joint.STOPS
+            for start, stop in zip(stops, stops[1:]):
+                joint.check_boundary(plan, start, stop)
+            for start, stop in [(18, 432), (36, 864), (4590, 5022), (36, 55)]:
+                with self.assertRaises(RuntimeError):
+                    joint.check_boundary(plan, start, stop)
+        with self.assertRaises(RuntimeError):
+            joint.check_boundary(joint.LEGACY, 18, 36)
+
+    def test_failed_or_unrelated_accounting_cannot_advance_chain(self):
+        for values in ('42 0 1', '42 1 0', '43 0 0', '42 0 0'):
+            job, failed, code = values.split()
+            record = f'jobnumber {job}\nfailed {failed}\nexit_status {code}\n'
+            with patch.object(joint, 'active_jobs', return_value=[]), patch.object(
+                    joint.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=record)):
+                if values == '42 0 0':
+                    self.assertEqual(joint.wait_success('42')['jobnumber'], '42')
+                else:
+                    with self.assertRaises(RuntimeError):
+                        joint.wait_success('42')
+
+    def test_joint_successor_rejects_bad_parent_before_running_any_command(self):
+        """A valid-looking stop number must never bypass the accepted checkpoint hashes."""
+        for defect in ('manifest', 'policy.zip', 'training.pt', 'INCOMPLETE', 'failure.json'):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pair = root / 'qualify36-54' / 'checkpoint-00000054'
+                pair.mkdir(parents=True)
+                hashes = {}
+                for name in ('policy.zip', 'training.pt'):
+                    (pair / name).write_bytes(name.encode())
+                    hashes[name] = joint.digest(pair / name)
+                manifest = pair / 'checkpoint.json'
+                manifest.write_text(json.dumps(dict(timesteps=54, sha256=hashes)))
+                pin = joint.digest(manifest)
+                self.assertEqual(joint.check_payloads(pair, pin)['timesteps'], 54)
+                if defect == 'manifest':
+                    manifest.write_text(manifest.read_text() + '\n')
+                elif defect in hashes:
+                    (pair / defect).write_bytes(b'changed payload')
+                else:
+                    (pair.parent / defect).touch()
+                previous = dict(stop=54, checkpoint=str(pair), checkpoint_manifest_sha256=pin)
+                with patch.object(joint.subprocess, 'run') as command:
+                    with self.assertRaisesRegex(RuntimeError, 'Incomplete|receipt changed|Corrupt'):
+                        joint.submit(root / 'operator', root, root, previous, 432)
+                    command.assert_not_called()
 
 
 if __name__ == "__main__":

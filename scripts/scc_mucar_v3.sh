@@ -135,16 +135,22 @@ c=p.configuration
 p.close()
 if s['server']['host']!='127.0.0.1' or s['perception_device']!='cuda' or s['policy_device']!='cuda':
     raise SystemExit('SCC V3 settings require localhost and explicit CUDA devices')
-if s['stop_timesteps'] not in (18,36,5004):
-    raise SystemExit('Declare smoke18, recovery36 or bounded5004')
-if s['stop_timesteps']==18 and s['resume'] is not None:
-    raise SystemExit('Smoke18 starts from verified donor')
-if s['stop_timesteps']>18:
+stop = s['stop_timesteps']
+if type(stop) is not int or not 18 <= stop <= 5004 or stop % 18:
+    raise SystemExit('Stop must be an 18-decision boundary through 5004')
+if stop == 18:
+    if s['resume'] is not None:
+        raise SystemExit('Smoke18 starts from verified donor')
+else:
     if s['resume'] is None:
         raise SystemExit('Complete smoke and recovery before longer jobs')
-    previous=json.loads((Path(s['resume'])/'checkpoint.json').read_text())['timesteps']
-    if (s['stop_timesteps']==36 and previous!=18) or (s['stop_timesteps']==5004 and previous<36):
-        raise SystemExit('Resume boundary does not meet V3 smoke/recovery sequence')
+    previous = json.loads((Path(s['resume'])/'checkpoint.json').read_text())['timesteps']
+    if type(previous) is not int or previous % 18 or previous >= stop:
+        raise SystemExit('Invalid paired checkpoint resume boundary')
+    if stop == 36 and previous != 18:
+        raise SystemExit('Recovery36 requires smoke18')
+    if stop > 36 and previous < 36:
+        raise SystemExit('Production requires completed recovery36')
 ports=[c['port']+i for i in range(3)]+[s['server']['validation_port']+i for i in range(3)]+[c['tm_port']]
 if len(set(ports))!=len(ports):
     raise SystemExit('V3 port blocks overlap')
@@ -170,6 +176,10 @@ echo "Ports: TRAIN $TRAIN_PORT-$((TRAIN_PORT+2)), DEV $VAL_PORT-$((VAL_PORT+2)),
 if [[ "$STOP" != 18 ]]; then
   "$EC518_PYTHON" -B -m av_rig_design.pipeline.experiment "$PROFILE" \
     --run-settings "$EC518_SETTINGS" --verify-restore > "$JOB_DIR/restore.log" 2>&1
+fi
+# Validate both optimizers and device RNG on the allocated GPU, without CARLA RPC.
+if [[ -n "${EC518_JOINT_AUDIT:-}" ]]; then
+  "$EC518_PYTHON" -B "$EC518_JOINT_AUDIT" restore "$EC518_SETTINGS" "$JOB_DIR"
 fi
 PIDS=()
 WORKER=''
@@ -202,8 +212,9 @@ for entry in "$TRAIN_PORT:$TRAIN_MAP" "$VAL_PORT:$VAL_MAP"; do
     "-carla-rpc-port=$port") > "$JOB_DIR/carla-$port.log" 2>&1 &
   PIDS+=("$!")
   # The Python probe loads only the world owned by this job and destroys its sensor.
-  "$EC518_PYTHON" -B - "$port" "$map" "$JOB_DIR" <<'PY'
+  "$EC518_PYTHON" -B - "$port" "$map" "$JOB_DIR" "$!" <<'PYRGB'
 import json
+import os
 import queue
 import sys
 import time
@@ -212,12 +223,40 @@ import carla
 import numpy as np
 from av_rig_design.simulation.provider import _empty_async
 port, map_name, directory = int(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+pid = int(sys.argv[4])
+
+def owns_listener():
+    """Only contact the new session leader once it owns the requested RPC port."""
+    if os.getpgid(pid) != pid:
+        raise RuntimeError(f'Unexpected CARLA process group for {pid}')
+    sockets = set()
+    for fd in Path(f'/proc/{pid}/fd').iterdir():
+        try:
+            sockets.add(os.readlink(fd))
+        except FileNotFoundError:
+            continue
+    for table in (Path('/proc/net/tcp'), Path('/proc/net/tcp6')):
+        if not table.exists():
+            continue
+        for line in table.read_text().splitlines()[1:]:
+            fields = line.split()
+            if fields[3] == '0A' and int(fields[1].split(':')[1], 16) == port:
+                if f'socket:[{fields[9]}]' not in sockets:
+                    raise RuntimeError(f'RPC listener {port} does not belong to CARLA PID {pid}')
+                return True
+    return False
+
 deadline = time.monotonic() + 180
 while True:
+    if time.monotonic() >= deadline:
+        raise TimeoutError(f'CARLA PID {pid} did not become ready on port {port}')
+    if not owns_listener():
+        time.sleep(1)
+        continue
     client = carla.Client('127.0.0.1', port)
     client.set_timeout(5.)
     try:
-        if client.get_server_version() != '0.9.15':
+        if client.get_server_version() != '0.9.15' or client.get_client_version() != '0.9.15':
             raise ValueError('Expected CARLA 0.9.15')
         world = client.get_world()
         break
@@ -237,24 +276,67 @@ for key, value in (('image_size_x', '400'), ('image_size_y', '224'), ('fov', '90
     camera.set_attribute(key, value)
 pose = world.get_map().get_spawn_points()[0]
 pose.location.z += 2.
+# Use the same single tick owner as capture. Never inherit a synchronous world.
+original = world.get_settings()
+settings = world.get_settings()
+settings.synchronous_mode = True
+settings.fixed_delta_seconds = .05
+settings.no_rendering_mode = False
 frames = queue.Queue()
-sensor = world.spawn_actor(camera, pose)
+sensor = None
+cleanup_errors = []
+client.set_timeout(30.)
 try:
+    world.apply_settings(settings)
+    sensor = world.spawn_actor(camera, pose)
     sensor.listen(frames.put)
-    frame = frames.get(timeout=30.)
+    # Renderers may deliver a camera frame a few simulation ticks later.
+    deadline = time.monotonic() + 30.
+    ticks = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f'No RGB frame on {port}, PID {pid}, {len(ticks)} ticks')
+        ticks.append(world.tick(remaining))
+        try:
+            frame = frames.get(timeout=min(.5, max(0., deadline - time.monotonic())))
+        except queue.Empty:
+            continue
+        if frame.frame in ticks:
+            break
     rgb = np.frombuffer(frame.raw_data, dtype=np.uint8).reshape(frame.height, frame.width, 4)[:, :, :3]
     if rgb.shape != (224, 400, 3) or not np.any(rgb != rgb[0, 0]):
         raise RuntimeError('Rendered RGB is empty or has wrong shape')
     receipt = dict(status='passed', map=map_name, port=port, server_version=client.get_server_version(),
                    client_version=client.get_client_version(), carla_package=carla.__file__,
-                   frame=int(frame.frame), shape=list(rgb.shape), rgb_std=float(rgb.std()))
-    (directory / f'rgb-{port}.json').write_text(json.dumps(receipt, indent=2) + '\n')
+                   frame=int(frame.frame), shape=list(rgb.shape), rgb_std=float(rgb.std()),
+                   pid=pid, actor_id=sensor.id, ticks=ticks)
 finally:
-    sensor.stop()
-    if not sensor.destroy():
-        raise RuntimeError('Preflight camera cleanup did not complete')
+    # Attempt each cleanup independently. Never replace an acquisition exception.
+    if sensor is not None:
+        try:
+            sensor.stop()
+        except Exception as error:
+            cleanup_errors.append(f'stop: {error!r}')
+        try:
+            if not sensor.destroy():
+                cleanup_errors.append('destroy returned false')
+        except Exception as error:
+            cleanup_errors.append(f'destroy: {error!r}')
+    try:
+        world.apply_settings(original)
+        world.wait_for_tick(30.)
+        _empty_async(world)
+    except Exception as error:
+        cleanup_errors.append(f'world restoration: {error!r}')
+    if cleanup_errors:
+        print('Preflight cleanup errors:', cleanup_errors, file=sys.stderr)
+if cleanup_errors or not owns_listener():
+    raise RuntimeError(f'Preflight cleanup or ownership check failed on {port}')
+receipt.update(sensor_destroyed=True, empty_async_restored=True)
+(directory / f'rgb-{port}.json').write_text(json.dumps(receipt, indent=2) + '\n')
 print('CARLA RPC + rendered RGB passed:', map_name, port, flush=True)
-PY
+PYRGB
 done
 flock -u 9
 
@@ -323,4 +405,7 @@ if stop==18 and summary.get('distinct_train_targets',0)<2:
     protocol=expected_protocol,profile=profile_path,rendered_rgb_probes=2),indent=2))
 print('Verified bounded V3 paired checkpoint:',checkpoint)
 PYVERIFY
+if [[ -n "${EC518_JOINT_AUDIT:-}" ]]; then
+  "$EC518_PYTHON" -B "$EC518_JOINT_AUDIT" reload "$EC518_SETTINGS" "$JOB_DIR"
+fi
 date -Is
