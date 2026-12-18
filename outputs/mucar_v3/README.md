@@ -12,18 +12,18 @@ From the repository root, run `python -B scripts/summarize_results.py`. It reads
 | 70/30 | 29.11% | 57.97% |
 | 90/10 | 33.74% | 58.36% |
 
-The 90/10 model had the highest development mean for each task in these single runs. The [training guide](../../docs/research/diser_vs_mucar_v3_stage1.md) describes the cohorts, weights and source identities.
+The 90/10 model had the highest development mean for each task in these single runs. See the [training commands](../../README.md#2-train-and-evaluate-stage-1) and [source identities](../../av_rig_design/perception/README.md#original-stage-1-sources).
 
 ## PPO
 
-The [decision counts](ppo_decisions.csv) cover 1,296 consecutive decisions per condition, 216 episodes and 72 rollouts. The [four-way comparison](../../docs/research/diser_vs_mucar_v3_ppo.md#results-at-a-common-decision-budget) reports the measured TRAIN means. The 70/30 vehicle run continued through decision 5,004. Its first 1,296 decisions are used here. The original 70/30 joint run and both 90/10 runs stopped at the common budget. No teammate continuation enters the comparison.
+The [decision counts](ppo_decisions.csv) cover 1,296 consecutive decisions per condition, 216 episodes and 72 rollouts. The [analysis script](../../scripts/summarize_results.py) computes the TRAIN means in the order 70/30 vehicle, 70/30 joint, 90/10 vehicle and 90/10 joint. The 70/30 vehicle run continued through decision 5,004. Its first 1,296 decisions are used here. The original 70/30 joint run and both 90/10 runs stopped at the common budget. No teammate continuation enters the comparison.
 
 - `run` encodes the Stage 1 vehicle loss share and the PPO reward. Both tasks retain equal supervised weight online. `pm_updates` counts optimizer steps on this decision.
 - Empty rigs have blank counts, zero reward and no PM updates. For a nonempty rig, the vehicle score covers the full grid. Lane counts cover known cells only. A zero union yields zero. A capture without lane support contributes zero to the reward’s lane component and is excluded from the supported lane mean.
 - [Development endpoints](dev_references.csv) give pooled scores on four Town05 layouts at decision 1,296. Random scores average three fixed random rigs. Reference probes track different adapted PMs. They do not evaluate the policy’s sampled rigs.
 - [Checkpoint hashes](endpoint_hashes.csv) identify the manifest, policy and training payloads at the same boundary. The [recovery guide](../../av_rig_design/pipeline/README.md#development-evaluation-and-recovery) explains source compatibility.
 
-The analysis also gives each run the pooled camera-count distribution across all nonempty captures. In table order, the resulting vehicle IoUs are 10.23%, 10.21%, 12.40% and 11.25%. This adjustment changes the weight of each camera count. It cannot control the scene, model state or placement within each count.
+The analysis also gives each run the pooled camera-count distribution across all nonempty captures. In that order, the resulting vehicle IoUs are 10.23%, 10.21%, 12.40% and 11.25%. This adjustment changes the weight of each camera count. It cannot control the scene, model state or placement within each count.
 
 Each condition used seed 2022. Counts, traffic, support and optimizer exposure can differ across trajectories. No selected-rig TEST or equal-adaptation result is available. CARLA reported shutdown faults after checkpoint verification.
 

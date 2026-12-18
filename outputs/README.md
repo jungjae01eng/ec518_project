@@ -26,4 +26,4 @@ The V1, finite-bank and V3 runs reaching 5,004 decisions followed distinct proto
 | Original and corrected SCC deployment snapshots | `outputs/archive/deployments/{vehicle_bank_long5004,vehicle_bank_long5004_replayfix1}/` |
 | Original tree, per-file SHA-256 and destination map, and historical-path verification | `outputs/archive/provenance/20261212-output-migration/` |
 
-Git includes reviewed report tables, figures, configurations and receipts. New raw outputs go under the archive. The [teammate's PPO index](mucar_v1/05-ppo/README.md) identifies the five recovery directories that were inaccessible during transfer. See the [dataset guide](../datasets/README.md) and [output conventions](../docs/output_conventions.md).
+Git includes reviewed report tables, figures, configurations and receipts. New raw outputs go under the archive. The [teammate's PPO index](mucar_v1/05-ppo/README.md) identifies the five recovery directories that were inaccessible during transfer. See the [dataset guide](../datasets/README.md).

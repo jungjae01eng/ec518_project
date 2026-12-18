@@ -21,9 +21,9 @@ The [reported experiments](outputs/mucar_v3/README.md) compare two perception in
 | Location | Purpose |
 |---|---|
 | [av_rig_design](av_rig_design/README.md) | Collection, model, PPO, evaluation, configurations and bundled dependencies |
-| [datasets](datasets/README.md) and [docs](docs/) | External data contracts, acquisition revisions and reproduction guides |
+| [datasets](datasets/README.md) | External data contracts and split preparation |
 | [scripts](scripts/) and [tests](tests/README.md) | Analysis, deployment entry points and offline regression tests |
-| [outputs](outputs/README.md) and [archive](archive/README.md) | Reviewed evidence and superseded workflows |
+| [outputs](outputs/README.md) | Reviewed experiment results and checkpoint identities |
 
 Use `mucar_v3` for this submission. The earlier `diser-repro` and `multitask-data` branches preserve baseline and collection development.
 
@@ -53,7 +53,7 @@ printf '%s  %s\n' 6ed6700e361e3878dc53f285f3df4abf9f39f6da23545cac065b7dc9467a89
   0da175d1503679aad7621761e6ebc9207569fe4822d8116fc45bb690f0d06d16 "$EC518_NUSCENES_CHECKPOINT" | sha256sum -c -
 ```
 
-Install the [CARLA Linux release](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) separately so `$CARLA_ROOT/CarlaUE4.sh` exists. Obtain the original data and trained checkpoint bundles from the authors for exact replay. Git includes the compact measurements for offline analysis. The [verification record](docs/verification.md) covers the tested runtime. A fresh Conda installation remains unverified.
+Install the [CARLA Linux release](https://carla.readthedocs.io/en/0.9.15/start_quickstart/) separately so `$CARLA_ROOT/CarlaUE4.sh` exists. Obtain the original data and trained checkpoint bundles from the authors for exact replay. Git includes the compact measurements for offline analysis. A fresh Conda installation remains unverified.
 
 ## Running the Pipeline
 
@@ -61,7 +61,7 @@ Run from the repository root in the configured shell. Use fresh output directori
 
 ### 1. Collect and prepare data
 
-The original collectors verify their own source hashes. Run the following serially on an idle machine to repeat the sampling procedure. See [collection and recovery](docs/diser_six_collection.md).
+The original collectors verify their own source hashes. Run the following serially on an idle machine to repeat the sampling procedure. Use the same revision, configuration and output with `--resume` after an interruption. For B validation, subtract already committed records from the 1,189-trial limit.
 
 ```bash
 (
@@ -93,7 +93,7 @@ python -B -c 'import sys; from cross_view_transformer.data.stage1_bc import crea
 
 ### 2. Train and evaluate Stage 1
 
-Each [B+C profile](docs/research/diser_vs_mucar_v3_stage1.md#training-and-validation) trains for 40 epochs at batch size 16. The runner validates at initialization and each epoch. It writes `validation-step-00075000.json`, `completion.json` and `checkpoint-00075000/` per run.
+Each [B+C profile](av_rig_design/configs/) trains for 40 epochs at batch size 16. The runner validates at initialization and each epoch. It writes `validation-step-00075000.json`, `completion.json` and `checkpoint-00075000/` per run.
 
 ```bash
 RUN="$PWD/outputs/archive/runs/training/bc-$(date +%Y%m%d_%H%M%S)"
@@ -107,11 +107,11 @@ RUN="$PWD/outputs/archive/runs/training/bc-$(date +%Y%m%d_%H%M%S)"
 )
 ```
 
-The [original training source snapshots](docs/research/diser_vs_mucar_v3_stage1.md#reconstruct-the-original-training-sources) are required for identity-matched recovery. A new fit gets its own checkpoint provenance.
+The [original training source snapshots](av_rig_design/perception/README.md#original-stage-1-sources) are required for identity-matched recovery. A new fit gets its own checkpoint provenance.
 
 ### 3. Train and evaluate Stage 2 separately
 
-Stage 2 transfers a **vehicle-only** Stage 1 checkpoint into the three-task model. The native profiles below need a separate complete fixed-six release with 25,000 TRAIN and 1,500 VAL records. Both validate during training. The [historical V1 run and saved-model evaluation](docs/diser_six_training.md#historical-v1-training) used a different source snapshot and 10k/100 split. The two-task PPO study skips Stage 2.
+Stage 2 transfers a **vehicle-only** Stage 1 checkpoint into the three-task model. The native profiles below need a separate complete fixed-six release with 25,000 TRAIN and 1,500 VAL records. Both validate during training. The [historical V1 run](outputs/mucar_v1/03-stage2/README.md) used a different source snapshot and a 10k/100 split. The two-task PPO study skips Stage 2.
 
 ```bash
 export EC518_DATA_ROOT="$PWD/datasets/fixed-six-complete"

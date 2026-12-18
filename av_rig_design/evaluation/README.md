@@ -10,9 +10,9 @@
 | PPO TRAIN | Average pre-update vehicle IoU over nonempty decisions and lane IoU over captures with known lane cells. The reward calculation also retains zero lane scores for unsupported captures. Mean terminal count includes every episode. |
 | PPO DEV | For each reference rig, pool counts across four recorded Town05_Opt layouts. Report each random rig and the arithmetic mean across all three. |
 
-Foreground IoU is `TP / (TP + FP + FN)` at sigmoid threshold 0.4. A zero union scores zero. Only cells in `lane_valid` contribute to lane IoU. An all-unknown lane target in the DISeR-aligned online protocol has zero lane reward and zero masked loss. Its support is recorded separately. The [earlier three-task protocol](../../docs/architecture.mmd) reports missing lane support as unavailable and retains eligible off-camera signals in the accuracy denominator.
+Foreground IoU is `TP / (TP + FP + FN)` at sigmoid threshold 0.4. A zero union scores zero. Only cells in `lane_valid` contribute to lane IoU. An all-unknown lane target in the DISeR-aligned online protocol has zero lane reward and zero masked loss. Its support is recorded separately. The earlier three-task protocol reports missing lane support as unavailable and retains eligible off-camera signals in the accuracy denominator.
 
-The Stage 1 trainer performs validation during fitting. The inherited CVT test script uses its training loader. The [archived 100-scene evaluator](../../archive/frozen4500/evaluate_diser_val100.py) applies only to its original frozen vehicle experiment.
+The Stage 1 trainer performs validation during fitting. The inherited CVT test script uses its training loader.
 
 ## Development references
 

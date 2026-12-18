@@ -167,11 +167,9 @@ COLLECTION_HANDOFF.md
 /datasets/*
 !/datasets/README.md
 
-# Keep local research notes private unless deliberately included.
-docs/*
-# Dataset cards are source documentation, not payloads.
-!docs/datasets/
-!docs/datasets/*.md
+# Keep the historical notes and archived utilities local.
+/docs/
+/archive/
 
 # Local credentials, model weights and build products.
 .env

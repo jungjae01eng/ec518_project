@@ -25,6 +25,6 @@ The policy uses RGB, intrinsics, extrinsics and the number of real cameras. It g
 
 ## Reward and optimization
 
-The vehicle objective uses pre-update vehicle IoU. The joint objective averages vehicle IoU and masked lane-marking IoU. Both use the current TRAIN capture at sigmoid threshold 0.4, no camera penalty and equal online PM loss coefficients. Empty rigs receive zero reward and skip PM adaptation. The [earlier three-task design](../../docs/architecture.mmd) also supports an eligible-signal accuracy term.
+The vehicle objective uses pre-update vehicle IoU. The joint objective averages vehicle IoU and masked lane-marking IoU. Both use the current TRAIN capture at sigmoid threshold 0.4, no camera penalty and equal online PM loss coefficients. Empty rigs receive zero reward and skip PM adaptation. The earlier three-task design also supports an eligible-signal accuracy term.
 
 The final profiles use seed 2022, 18 decisions per rollout, minibatches of six, ten epochs, learning rate 0.0003, discount 0.99, GAE parameter 0.95 and clipping range 0.2. [Paired recovery](../pipeline/README.md#development-evaluation-and-recovery) is available after each complete rollout.

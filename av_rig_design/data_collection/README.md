@@ -1,6 +1,6 @@
 # CARLA data collection
 
-The final supervised experiment uses **B+C**, two separately indexed collections of synchronized six-camera trajectories. [Recollect B+C from the pinned revisions](../../docs/diser_six_collection.md) or [prepare the original inputs](../../datasets/README.md) for training. Online PPO uses the [fresh-scene provider](../simulation/README.md) and a separate development bank.
+The final supervised experiment uses **B+C**, two separately indexed collections of synchronized six-camera trajectories. [Recollect B+C from the pinned revisions](../../README.md#1-collect-and-prepare-data) or [prepare the original inputs](../../datasets/README.md) for training. Online PPO uses the [fresh-scene provider](../simulation/README.md) and a separate development bank.
 
 ## Six-camera acquisition
 
@@ -40,4 +40,4 @@ For an existing raw directory, set `DATASET` to its path. Use `--status` to read
 python -B -m av_rig_design.data_collection.workflow --status --output "$DATASET"
 ```
 
-Verification returns 1 for a valid but incomplete dataset. Preserve the original configuration, logs, review evidence and recovery counters. The [release utility](release.py) produces a separate publication view. Only raw directories support recovery. See the [historical architecture](../../docs/architecture.mmd) for the three-task pipeline.
+Verification returns 1 for a valid but incomplete dataset. Preserve the original configuration, logs, review evidence and recovery counters. The [release utility](release.py) produces a separate publication view. Only raw directories support recovery.

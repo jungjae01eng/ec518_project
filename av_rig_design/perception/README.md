@@ -1,6 +1,6 @@
 # Perception model
 
-The final camera experiments use a shared EfficientNet-B4 and Cross-View Transformer (CVT) with two bird's-eye-view (BEV) outputs. A separate three-task model adds governing traffic-signal recognition. The [original three-task workflow](../../docs/architecture.mmd) describes the proposal. The [pipeline guide](../pipeline/README.md) describes the two-task PPO experiments.
+The final camera experiments use a shared EfficientNet-B4 and Cross-View Transformer (CVT) with two bird's-eye-view (BEV) outputs. A separate three-task model adds governing traffic-signal recognition. The [pipeline guide](../pipeline/README.md) describes the two-task PPO experiments.
 
 ## Inputs and outputs
 
@@ -14,19 +14,38 @@ Run commands from the repository root with the [project environment](../../READM
 
 | Workflow | Entry point and data |
 | --- | --- |
-| Final B+C Stage 1 and validation | [Training runner](stage1_training.py) with the [three loss profiles and frozen validation view](../../docs/research/diser_vs_mucar_v3_stage1.md#training-and-validation) |
+| Final B+C Stage 1 and validation | [Training runner](stage1_training.py) with the [three loss profiles and frozen validation view](../../README.md#2-train-and-evaluate-stage-1) |
 | Two-task PPO | [Completed donor loader](stage1_donor.py) and [online fitting](training.py) using the 70/30 or 90/10 donor |
-| Separate fixed-six Stage 1 and Stage 2 | [Native trainer](../cross_view_transformers/scripts/train.py) and [profile-specific commands](../../docs/diser_six_training.md) |
+| Separate fixed-six Stage 1 and Stage 2 | [Native trainer](../cross_view_transformers/scripts/train.py) and [profile-specific commands](../../README.md#3-train-and-evaluate-stage-2-separately) |
 | Earlier variable-camera experiments | `cvt_ec518_stage1` then `cvt_ec518_stage2` on matching three-task manifests, or `cvt_ec518_vehicle_lane_stage1_25k` for the separate two-task control |
 | Signal diagnostics | [Archived measurements and limitations](../../outputs/mucar_v2/02-signal-localization/README.md) on a separate development panel |
 
-The [dataset guide](../../datasets/README.md) distinguishes the acquisition protocols. B+C Stage 1 and the three-task Stage 2 experiment use different initializers and cannot be chained. The [V1 validation example](../../docs/diser_six_training.md#evaluate-a-saved-stage-2-model) uses a matched pair of historical checkpoints.
+The [dataset guide](../../datasets/README.md) distinguishes the acquisition protocols. B+C Stage 1 and the three-task Stage 2 experiment use different initializers and cannot be chained. The [V1 evaluation](../../outputs/mucar_v1/03-stage2/README.md) used a matched pair of historical checkpoints.
 
 ## Checkpoints and adaptation
 
-- **B+C Stage 1.** Keep the entire completed run, including the checkpoint directory, `identity.json`, `completion.json` and final validation JSON. [Donor admission](stage1_donor.py) verifies provenance, training counters, native model and validation before loading the two BEV heads. [Recovery checks](../../docs/research/stage1_bc_implementation_verification.md) distinguish exact state restoration from subsequent GPU numerical drift.
+- **B+C Stage 1.** Keep the entire completed run, including the checkpoint directory, `identity.json`, `completion.json` and final validation JSON. [Donor admission](stage1_donor.py) verifies provenance, training counters, native model and validation before loading the two BEV heads. Restoring software state does not guarantee bitwise GPU replay.
 - **Lightning.** [The checkpoint loader](cvt.py) builds new heads on a vehicle-only Stage 1 model or strictly restores a Stage 2 model using its original initializer. The native trainer resumes full state only with `experiment.resume_checkpoint`. [Output admission](output.py) reserves a fresh run directory before Hydra writes logs.
 - **Online PPO.** For each nonempty decision, score the current model before training it twice on the last six TRAIN observations. Each contributes equally to the update, regardless of camera count. Both reward arms use equal vehicle and lane loss coefficients and normal BatchNorm. Continuation requires the matching policy and perception state from the same boundary.
+
+## Original Stage 1 sources
+
+For recovery with an original source identity, choose one of the three profile names in the [Stage 1 loop](../../README.md#2-train-and-evaluate-stage-1) as `PROFILE`. Set `RUN` and the absolute input paths there first. Run the following in a separate shell from a full Git checkout, then run the training command for that profile inside the exported directory. The 50/50 control used `3d42c41`. Both weighted runs additionally used the trainer and profiles from `aec12b7`.
+
+```bash
+TRAIN_SRC="$RUN/source-$PROFILE"
+mkdir -p "$TRAIN_SRC"
+git archive 3d42c41 av_rig_design | tar -x -C "$TRAIN_SRC"
+if [[ "$PROFILE" != vehicle_lane_stage1_bc ]]; then
+  git archive aec12b7 av_rig_design/perception/stage1_training.py \
+    av_rig_design/configs/vehicle_lane_stage1_bc30k_70_30_v1.yaml \
+    av_rig_design/configs/vehicle_lane_stage1_bc30k_90_10_v1.yaml | tar -x -C "$TRAIN_SRC"
+fi
+cd "$TRAIN_SRC"
+export PYTHONPATH="$PWD:$PWD/av_rig_design/cross_view_transformers"
+```
+
+The runner checks 52 training files. Return to the original configured shell for PPO. A newly trained model may differ from the exact published donor required by the camera experiment.
 
 ## Historical signal diagnostics
 

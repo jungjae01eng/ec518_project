@@ -1,6 +1,6 @@
 # Pretrained Stage 1 on the frozen 4,500-scene snapshot
 
-The full nuScenes CVT initialized this vehicle-only Stage 1 model. Training used the 4,500-record TRAIN snapshot, fresh AdamW, batch size 16 and 40 epochs (11,280 optimizer updates). The epoch-40 checkpoint was scored offline. The teammate's later 10k scratch run has a different initializer and dataset. [Training protocol](../../../docs/diser_frozen4500.md) · [Training epochs](epochs.csv)
+The full nuScenes CVT initialized this vehicle-only Stage 1 model. Training used the 4,500-record TRAIN snapshot, fresh AdamW, batch size 16 and 40 epochs (11,280 optimizer updates). The epoch-40 checkpoint was scored offline. The teammate's later 10k scratch run has a different initializer and dataset. [Training epochs](epochs.csv)
 
 | Evaluation panel | Scenes | Donor IoU at 0.4 | Epoch 40 at 0.4 | Donor IoU at 0.5 | Epoch 40 at 0.5 |
 |---|---:|---:|---:|---:|---:|

@@ -29,7 +29,7 @@ PY
 
 The receipt references B VAL by absolute path. Keep that split unchanged, including its `collecting` status and original target of 1,500. Recreate the reference at a new location after moving data. Training checkpoints also bind dataset identity and resolved paths, so moving a run may prevent strict continuation. The [Stage 1 command](../README.md#running-the-pipeline) takes `--b-root "$B/train" --c-root "$C/train" --val-root "$VAL"`.
 
-For acquisition from scratch, follow the [source-pinned collection guide](../docs/diser_six_collection.md). New CARLA renders may have different hashes and cannot silently replace the admitted B+C inputs.
+For acquisition from scratch, follow the [source-pinned collection guide](../README.md#1-collect-and-prepare-data). New CARLA renders may have different hashes and cannot silently replace the admitted B+C inputs.
 
 ## Online PPO data
 
@@ -61,8 +61,8 @@ These historically distinct records explain the earlier [experiment archive](../
 | `20261115_multitask_pretrain_25k` (A) | [Variable-camera collection](../av_rig_design/data_collection/README.md) with 25,000 TRAIN, 1,500 VAL and 1,500 TEST scenes. Includes static vehicles and governing-signal labels. Used by the earlier three-task Stage 1/2 workflow. |
 | `20261115_multitask_pretrain_10_pilot` | TRAIN review evidence from records 0, 1, 2 and 9. The four NPZs and four teacher RGBs use the older root name `ec518_multitask_20261115_pilot_v2` in the [review metadata](../av_rig_design/configs/multitask_reference/README.md). |
 | `multitask_10k_v1` | The first 10,000 B TRAIN records and a separate 100-scene VAL subset. [Split fingerprints](../outputs/mucar_v2/scc-job-9120376/provenance.json) |
-| `20261114_diser_pretrain_25k`, `20261115_diser_pretrain_10k` | [Vehicle-only release](../docs/datasets/diser_carla_vehicles.md) and its 10k selection, whose manifests reference the parent payloads. |
-| `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | [Frozen A preview](../docs/datasets/ec518_carla_multitask_preview.md) with 3,653 TRAIN scenes. |
+| `20261114_diser_pretrain_25k`, `20261115_diser_pretrain_10k` | Vehicle-only release and its 10k selection, whose manifests reference the parent payloads. |
+| `huggingface_prepared/ec518_carla_multitask_preview_train3653_20261115` | Frozen A preview with 3,653 TRAIN scenes. |
 
 ## Preparing a release of dataset A
 

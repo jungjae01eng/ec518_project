@@ -1,6 +1,6 @@
 # <div align="center">**Cross View Transformers**</div>
 
-This is the vendored upstream reference. For the EC518 environment, CARLA datasets and Stage 1/2 commands, use the [project README](../../README.md). The [perception guide](../perception/README.md) describes the local model and continuation contracts. The demos and setup below describe the original CVT project. Local training and inspection commands follow the [EC518 output conventions](../../docs/output_conventions.md).
+This is the vendored upstream reference. For the EC518 environment, CARLA datasets and Stage 1/2 commands, use the [project README](../../README.md). The [perception guide](../perception/README.md) describes the local model and continuation contracts. The demos and setup below describe the original CVT project.
 
 
 ------------------

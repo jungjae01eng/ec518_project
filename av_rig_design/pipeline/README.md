@@ -77,6 +77,6 @@ The paired state includes both optimizers, the PM scheduler, observation buffer,
 
 ## Other protocols
 
-[vehicle_baseline.py](vehicle_baseline.py) retains the DISeR vehicle baseline. The [historical three-task design](../../docs/architecture.mmd) uses separate design-validation and TRAIN captures. The [finite-bank results](../../outputs/vehicle_bank/README.md), historical V3 vehicle-only profile and earlier eight-anchor two-task profiles each have distinct target, acquisition and checkpoint contracts. The C/D templates remain unvalidated. For details, see the [comparison with DISeR](../../docs/research/diser_vs_mucar_v3_ppo.md).
+[vehicle_baseline.py](vehicle_baseline.py) retains the DISeR vehicle baseline. The historical three-task design uses separate design-validation and TRAIN captures. The [finite-bank results](../../outputs/vehicle_bank/README.md), historical V3 vehicle-only profile and earlier eight-anchor two-task profiles each have distinct target, acquisition and checkpoint contracts. The C/D templates remain unvalidated.
 
 The original [scheduler launcher](../../scripts/scc_mucar_v3.sh) and [continuation controller](../../scripts/scc_joint_ppo.py) bind specific deployments, settings and receipts. Both expect the original deployed profile filenames and an external source manifest. The suffixed 90/10 files above work through the direct Python CLI.

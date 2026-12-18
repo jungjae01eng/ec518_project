@@ -14,7 +14,7 @@ The [DISeR-aligned two-task profile](../configs/mucar_v3_diser_vehicle_lane_scen
 
 Development admission checks the source inventory, manifest, completion receipt and NPZ hashes. Replay verifies actor geometry and the exact vehicle target. A single changed lane-paint cell must touch another painted cell in the opposite mask. Larger or isolated changes fail. Scoring always uses the saved paint and validity masks. Keep the source files listed by `_lane_development_sources` byte-identical to replay an existing bank.
 
-The earlier vehicle-only provider uses nine development layouts and reserves Town01_Opt. The [historical three-task architecture](../../docs/architecture.mmd) uses reviewed approaches and signal labels. Their artifacts and label definitions differ from the two-task protocol.
+The earlier vehicle-only provider uses nine development layouts and reserves Town01_Opt. The historical three-task architecture uses reviewed approaches and signal labels. Their artifacts and label definitions differ from the two-task protocol.
 
 ## Geometry and supervision
 

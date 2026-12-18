@@ -13,7 +13,7 @@
 | [Pipeline](pipeline/README.md) | `experiment.py` dispatches profiles. `fresh_experiment.py` prepares runs, evaluates reference rigs and resumes. `environment.py` scores each nonempty rig before fitting the PM. |
 | [Evaluation](evaluation/README.md) | `metrics.py` computes foreground counts and eligible signal accuracy. `references.py` supports matched, frozen comparisons. |
 
-The [configs](configs/) directory separates collection plans, training loss profiles and camera rewards. `vehicle_lane_stage1_bc*.yaml` controls supervised training. `mucar_v3_diser_vehicle_lane_*reward*.yaml` selects the donor and reward. All four final profiles share the [scene specification](configs/mucar_v3_diser_vehicle_lane_scene.yaml). Signal recognition belongs to the [separate Stage 2 workflow](../docs/diser_six_training.md).
+The [configs](configs/) directory separates collection plans, training loss profiles and camera rewards. `vehicle_lane_stage1_bc*.yaml` controls supervised training. `mucar_v3_diser_vehicle_lane_*reward*.yaml` selects the donor and reward. All four final profiles share the [scene specification](configs/mucar_v3_diser_vehicle_lane_scene.yaml). Signal recognition belongs to the [separate Stage 2 workflow](../README.md#3-train-and-evaluate-stage-2-separately).
 
 ## Using the component
 

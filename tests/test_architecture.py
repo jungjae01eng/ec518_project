@@ -36,14 +36,14 @@ class ArchitectureLayoutTest(unittest.TestCase):
                 [sys.executable, '-B', '-c', guard + textwrap.dedent(code), *arguments],
                 cwd=directory, env=environment, text=True, capture_output=True, timeout=45)
 
-    def test_readme_architecture_figures_and_diagram_links(self):
-        # Check documentation without depending on the caller's working directory.
-        with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(
-                [sys.executable, '-B', str(ROOT / 'docs/update_architecture.py'), '--check'],
-                cwd=directory, text=True, capture_output=True, timeout=15)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(os.listdir(directory), [])
+    def test_readme_architecture_figures(self):
+        # The two illustrations must exist in a checkout without the local docs.
+        readme = (ROOT / 'README.md').read_text()
+        for name in ('system.png', 'perception.png'):
+            with self.subTest(figure=name):
+                path = 'assets/figures/' + name
+                self.assertTrue((ROOT / path).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertIn(f']({path})', readme)
 
     def test_retired_simulation_namespace_is_unavailable(self):
         self.assertFalse((SOURCE / 'src').exists())
